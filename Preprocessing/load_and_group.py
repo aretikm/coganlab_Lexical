@@ -1,0 +1,242 @@
+# Pipeline for loading data in, adding channel names to h5 files, and grouping significant channels
+import logging
+import sys
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S',
+    stream=sys.stdout,
+)
+logger = logging.getLogger(__name__)
+import sys
+import os
+
+from sys import platform
+import sys
+if platform == 'linux':
+    directory ='/hpc/home/akm87/scripts/coganlab_PictureNaming'
+    root = '/hpc/home/akm87/workspace/BIDS-1.3_PictureNaming/BIDS'
+elif platform == 'darwin':
+    directory = '/Users/areti/Documents/Duke/CoganLab/coganlab_PictureNaming'
+else:
+    directory ='C:\\Users\\akm87\\Documents\\github\\coganlab_PictureNaming'
+    root = 'C:\\Users\\akm87\\Box\\CoganLab\\BIDS-1.3_PictureNaming\\BIDS'
+
+utils = os.path.join(directory, 'Preprocessing', 'utils')
+analysis = os.path.join(directory, 'Analysis')
+sys.path.append(utils)
+sys.path.append(analysis)
+from ieeg.arrays.label import LabeledArray
+import json
+import h5py
+
+
+
+from group import load_arr_h5, get_sig_dict, save_sig, chs2atlas, format_chans
+from plotters import get_conjunctions
+import config as config
+import numpy as np
+
+
+def reload_data(root, subjects, conds, out_path, time):
+    print(f"Re loading zscore and mask data to {out_path}")
+    zscore = load_arr_h5(root, subjects, conds, 'zscore', timing=time, n_jobs=-1, avg=False)
+    out_f = os.path.join(out_path, 'zscore')
+    zscore.tofile(out_f)
+    print(f"Conditions Loaded: {zscore.labels[0]}\nData Shape: {zscore.shape}\nTime Range: {zscore.labels[-1][0]} to {zscore.labels[-1][-1]} s")
+
+    mask = load_arr_h5(root, subjects, conds, 'mask', timing=time, n_jobs=-1)
+    out_f = os.path.join(out_path, 'mask')
+    mask.tofile(out_f)
+    print(f"Conditions Loaded: {mask.labels[0]}\nData Shape: {mask.shape}\nTime Range: {mask.labels[2][0]} to {mask.labels[2][-1]} s")
+
+
+def load_stats(out_path, data_type):
+    # LOAD DATA FROM group_WMusc FOLDER
+    print(f"Loading {data_type} data from {out_path}")
+    in_f = os.path.join(out_path, data_type)
+    data = LabeledArray.fromfile(in_f)
+    print(f"Conditions Loaded: {data.labels[0]}\nData Shape: {data.shape}\nTime Range: {data.labels[-1][0]} to {data.labels[-1][-1]} s")
+    return data
+
+
+def reload_sig_idx(out_path, mask, combos):
+    out_f = os.path.join(out_path, 'sig_indices.json')
+    sig_idx = get_sig_dict(mask, combos)
+
+    sig_all = get_conjunctions(sig_idx)
+
+    save_sig(sig_all, out_f)
+    print('Done')
+
+
+def load_sig_idx(out_path):
+    import json
+    with open(os.path.join(out_path, 'sig_indices.json'), 'r') as f:
+        sig_idx = json.load(f)
+    return sig_idx
+
+def get_roi_specific():
+    ch_labels_roi,ch_labels_clean = chs2atlas(mask['stim_sound_LS'].labels[0])
+    subjs_s, chans = format_chans(mask['stim_sound_LS'].labels[0], skip=False, split_on='-')
+    elecs=[]
+    name = 'heschl'
+    search_on = 'TE1'
+    for i, ch in enumerate(chans):
+        try:
+            label = ch_labels_clean[ch]
+            if search_on in label:
+                print(label)
+                elecs.append(i)
+        except KeyError as e:
+            print(ch)
+    
+    with open(os.path.join(out_path, 'sig_indices.json'), 'r') as f:
+        sig_idx = json.load(f)
+
+    sig_idx[name] = elecs
+    save_sig(sig_idx, os.path.join(out_path, 'sig_indices.json'))
+
+
+def add_chans_to_file(filename, chan_names):
+    print(f"NUMBER OF CHANS: {len(chan_names)}")
+    with h5py.File(filename, 'a') as f:
+        if 'ch_names' in f:
+            print(f"Channel names already exist in {filename}.")
+        else:
+            f.create_dataset(
+                'ch_names',
+                data=np.array(chan_names, dtype=h5py.string_dtype(encoding='utf-8'))
+            )
+            print(f"Channel names added to {filename}.")
+
+
+def process_subject_chans(sub, deriv='cleanWMusc'):
+    from ieeg.io import raw_from_layout
+    from ieeg.io import get_data
+    layout = get_data("PictureNaming", root=config.LAB_root)
+
+    if sub == 'group' or sub in config.BAD_PATIENTS:
+        return
+    print(f"Processing {sub}...")
+
+    stats_dir = os.path.join(root, 'derivatives', 'stats', sub)
+    gamma_dir = os.path.join(root, 'derivatives', 'gamma', sub)
+    h5_gamma = os.path.join(gamma_dir, f"{sub}_gamma.h5")
+    h5_gamma_perm = os.path.join(stats_dir, f"{sub}_gamma_perm.h5")
+
+    raw = raw_from_layout(
+        layout.derivatives[("derivatives/" + deriv)],
+        subject=sub, desc=deriv, extension='.edf', preload=False
+    )
+    good_chs = [ch for ch in raw.ch_names if ch not in raw.info['bads']]
+
+    add_chans_to_file(h5_gamma, good_chs)
+    add_chans_to_file(h5_gamma_perm, good_chs)
+    
+    print(f"{sub} DONE")
+
+
+def add_events_to_file(filename, key, events, event_ids, event_labels):
+    print(f"Adding events for {key} to {filename}")
+    with h5py.File(filename, 'a') as f:
+        grp = f.require_group(key)
+        for dset in ["events", "event_ids", "event_labels"]:
+            if dset in grp:
+                print(f"Resetting existing {dset} dataset in {key}.")
+                del grp[dset]
+        
+        grp.create_dataset('events', data=events)
+        grp.create_dataset('event_ids', data=np.array(event_ids))
+        grp.create_dataset('event_labels',data=np.array(event_labels, dtype=h5py.string_dtype(encoding='utf-8')))
+        print(f"{len(events)} Events added under {key}.\n\n")
+
+
+def process_subject_events(sub, deriv='cleanWMusc'):
+    if sub == 'group' or sub in config.BAD_PATIENTS:
+        return
+    print(f"Processing {sub}...")
+
+    stats_dir = os.path.join(root, 'derivatives', 'stats', sub)
+    gamma_dir = os.path.join(root, 'derivatives', 'gamma', sub)
+    h5_gamma = os.path.join(gamma_dir, f"{sub}_gamma.h5")
+    h5_gamma_perm = os.path.join(stats_dir, f"{sub}_gamma_perm.h5")
+
+    with h5py.File(h5_gamma, 'r') as f:
+        for key in f.keys():
+            try:
+                # add event to specific key in file
+                events = f[f"{key}/events"][:]
+                event_ids = f[f"{key}/event_ids"][:]
+                event_labels = f[f"{key}/event_labels"][:]
+                add_events_to_file(h5_gamma_perm, key, events, event_ids, event_labels)
+            except Exception as e:
+                print(f"Could not add events for {key} in {sub}: {e}")
+                
+
+def test_print_files():
+    h5_gamma = os.path.join(root, 'derivatives', 'gamma', 'D0077', 'D0077_gamma.h5')
+    h5_gamma_perm = os.path.join(root, 'derivatives', 'stats', 'D0077', 'D0077_gamma_perm.h5')
+    name = 'stim_sound_JL'
+    with h5py.File(h5_gamma, 'r') as f:
+        print(f"Keys in {h5_gamma}: {list(f.keys())}")
+        events = f[f"{name}/events"][:]
+        event_ids = f[f"{name}/event_ids"][:]
+        event_labels = f[f"{name}/event_labels"][:]
+        ch_names = f[f'{name}/ch_names'][:]
+        print(f"Events in {name}: {events}, {len(events)} total")
+        print(f"Event IDs in {name}: {event_ids}")
+        print(f"Event Labels in {name}: {event_labels}")
+        print(f"Chan names: {ch_names}, total: {len(ch_names)}")
+
+    with h5py.File(h5_gamma_perm, 'r') as f:
+        print(f"Keys in {h5_gamma_perm}: {list(f.keys())}")
+        events_perm = f[f"{name}/events"][:]
+        print(f"Events in {name}: {events_perm}, {len(events_perm)} total, Unique of each trial type: {np.unique(events_perm, return_counts=True)}")
+        event_ids_perm = f[f"{name}/event_ids"][:]
+        event_labels_perm = f[f"{name}/event_labels"][:]
+
+
+out_path = os.path.join(root, 'derivatives', 'stats', 'group')
+os.makedirs(out_path, exist_ok=True)
+
+subjects =['D0077', 'D0079', 'D0081', 'D0084', 'D0085', 'D0086', 'D0088', 'D0090', 'D0093', 'D0094', 'D0096', 'D0100', 'D0101', 'D0102', 'D0105', 'D0106', 'D0107', 'D0108', 'D0119', 'D0121', 'D0122', 'D0123', 'D0125']
+conds = ['stim_sound_LS', 'stim_image_LS','stim_text_LS', 'stim_visual_LS',
+        'stim_sound_JL', 'stim_image_JL','stim_text_JL', 'stim_visual_JL',
+        'resp_sound_LS', 'resp_image_LS','resp_text_LS', 'resp_visual_LS',
+        'resp', 'go']
+
+
+
+combos=[
+    # special ones, before and after certain events
+    ('resp', (-0.5, 0), 'pre_resp'),
+    ('go', (-1, 0), 'pre_go'),
+    ('go', (0, 0.5), 'post_go'),
+    ('stim_sound_LS', (1, 1.5), 'post_aud'),
+    ('stim_image_LS', (1, 1.5), 'post_image'),
+    ('stim_text_LS', (1, 1.5), 'post_text'),
+    ('stim_visual_LS', (1, 1.5), 'post_visual'),
+
+    # regular ones, around stimulus presentation
+    ('stim_sound_LS', (0, 0.5), 'stim_sound_LS'),
+    ('stim_image_LS', (0, 0.5), 'stim_image_LS'),
+    ('stim_text_LS', (0, 0.5), 'stim_text_LS'),
+    ('stim_visual_LS', (0, 0.5), 'stim_visual_LS'),
+    ('stim_sound_JL', (0, 0.5), 'stim_sound_JL'),
+    ('stim_image_JL', (0, 0.5), 'stim_image_JL'),
+    ('stim_text_JL', (0, 0.5), 'stim_text_JL'),
+    ('stim_visual_JL', (0, 0.5), 'stim_visual_JL'),
+
+    # regular ones, around response
+    ('resp_sound_LS', (-0.5, 0.5), 'resp_sound_LS'),
+    ('resp_image_LS', (-0.5, 0.5), 'resp_image_LS'),
+    ('resp_text_LS', (-0.5, 0.5), 'resp_text_LS'),
+    ('resp_visual_LS', (-0.5, 0.5), 'resp_visual_LS')
+]
+
+if __name__ == '__main__':
+	mask = load_stats(out_path, 'mask')
+	get_roi_specific()
+
+# reload_sig_idx(out_path, mask, combos)
