@@ -12,7 +12,7 @@ HOME = os.path.expanduser("~")
 
 if platform == 'linux':
     LAB_root = os.path.join(HOME, "workspace")
-    SAVE_root = os.path.join(HOME, "worspace", "Lexical_Results")
+    SAVE_root = os.path.join(HOME, "workspace", "Lexical_Results")
     # add evironment variable here
     try:
         env_var: str = os.environ['SLURM_ARRAY_TASK_ID']
