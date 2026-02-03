@@ -120,9 +120,9 @@ def zip_epochs(epochs):
     'visual' is split into 'Stimulus/image' and 'Stimulus/text' with appropriate names.
     """
     special_cases = {
-        'StartCue': {'times': (-1, 1), 'name': 'start'},
-        'GoCue':       {'times': (-2, 2), 'name': 'go'},
-        'Response':     {'times': (-2, 2), 'name': 'resp'},
+        'Cue/Repeat/Word/CORRECT': {'times': (-1, 1), 'name': 'start'},
+        'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 4), 'name': 'stim'},
+        'Resp/Repeat/Word/CORRECT':     {'times': (-4, 2), 'name': 'resp'},
     }
     out_epochs, t_s, names = [], [], []
     for epoch in epochs:
@@ -131,52 +131,7 @@ def zip_epochs(epochs):
             out_epochs.append(epoch)
             t_s.append(case['times'])
             names.append(case['name'])
-        elif 'visual' in epoch and 'Stimulus' in epoch:
-            # Maybe split later
-            n = epoch.split('/')[1]
-            cond = f"stim_{n}"
-            cond += "_JL" if "JustListen" in epoch else "_LS"
-            if "JustListen" in epoch:
-                out_epochs.append(list(['Stimulus/image/JustListen', 'Stimulus/text/JustListen']))
-            else:
-                out_epochs.append(list(['Stimulus/image/ListenSpeak', 'Stimulus/text/ListenSpeak']))            
-            t_s.append((-2, 5))
-            names.append(cond)
-        elif 'visual' in epoch and 'Response' in epoch:
-            # Maybe split later
-            n = epoch.split('/')[1]
-            cond = f"resp_{n}"
-            cond += "_JL" if "JustListen" in epoch else "_LS"
-            if "JustListen" in epoch:
-                out_epochs.append(list(['Response/image/JustListen', 'Response/text/JustListen']))
-            else:
-                out_epochs.append(list(['Response/image/ListenSpeak', 'Response/text/ListenSpeak']))            
-            t_s.append((-2, 2))
-            names.append(cond)
-        elif "Stimulus" in epoch:
-            n = epoch.split('/')[1]
-            cond = f"stim_{n}"
-            if 'JustListen' in epoch:
-                cond += '_JL'
-                out_epochs.append(epoch)
-            elif 'ListenSpeak' in epoch:
-                cond += '_LS'
-                out_epochs.append(epoch)
-            else:
-                out_epochs.append(list([f'Stimulus/{n}/JustListen', f'Stimulus/{n}/ListenSpeak']))
-            
-            t_s.append((-2, 5))
-            names.append(cond)
-        elif "Response" in epoch:
-            n = epoch.split('/')[1]
-            cond = f"resp_{n}"
-            if 'JustListen' in epoch:
-                cond += '_JL'
-            elif 'ListenSpeak' in epoch:
-                cond += '_LS'
-            out_epochs.append(epoch)
-            t_s.append((-2, 2))
-            names.append(cond)
+       
     print(f"Epochs: {out_epochs}, Times: {t_s}, Conds: {names}")
     return zip(out_epochs, t_s, names)
 
@@ -440,7 +395,7 @@ def rescale_array(epoch_data, base_data, mode='zscore'):
         raise ValueError(f"Unknown mode {mode}")
 
 
-def run_gamma_perm_parallel(layout, sub, base_epoch: str = 'start', base_time: tuple = (-0.5, 0), plot: bool = False, njobs: int = -1, nperm: int = 1000):
+def run_gamma_perm_parallel(layout, sub, base_epoch: str = 'start', base_time: tuple = (-0.5, 0), plot: bool = False, njobs: int = -1, nperm: int = 1000, save_path=None):
     from ieeg.calc import stats, scaling
     import mne
     import numpy as np
@@ -448,11 +403,16 @@ def run_gamma_perm_parallel(layout, sub, base_epoch: str = 'start', base_time: t
     from joblib import Parallel, delayed
 
     logging.info(f"{sub}: Running Gamma (HDF5 precomputed)")
-    save_dir = os.path.join(layout.root, 'derivatives', 'stats', sub)
+
+    if not save_path:
+        save_dir = os.path.join(layout.root, 'derivatives', 'stats', sub)
+        gamma_dir = os.path.join(layout.root, 'derivatives', 'gamma', sub)
+    else:
+        save_dir = os.path.join(save_path, 'derivatives', 'stats', sub)
+        gamma_dir = os.path.join(save_path, 'derivatives', 'gamma', sub)
+    logging.info(f"{sub}: Saving stats results to {save_dir}")
     os.makedirs(save_dir, exist_ok=True)
     h5_save_file = os.path.join(save_dir, f"{sub}_gamma_perm.h5")
-
-    gamma_dir = os.path.join(layout.root, 'derivatives', 'gamma', sub)
     h5_gamma_file = os.path.join(gamma_dir, f"{sub}_gamma.h5")
 
     # --- Load gamma HDF5
@@ -493,7 +453,7 @@ def run_gamma_perm_parallel(layout, sub, base_epoch: str = 'start', base_time: t
         )
 
         # Rescale measures
-        power = rescale_array(sig1, base, mode='mean')   # assumes helper for arrays 
+        power = rescale_array(sig1, base, mode='mean') 
         zscore = rescale_array(sig1, base, mode='zscore') # SHOULD BE USING THIS TO CHECK FOR SIGNIFICANT CHANNELS?
         percent = rescale_array(sig1, base, mode='percent')
 
@@ -535,7 +495,7 @@ def run_gamma_perm_parallel(layout, sub, base_epoch: str = 'start', base_time: t
     logging.info(f"{sub}: Gamma permutation results saved to {h5_save_file}")
 
 
-def extract_gamma(layout, good, ep, sub, njobs: int = -1, save_dir=None):
+def extract_gamma(layout, good, ep, sub, njobs: int = -1, save_path=None):
     from ieeg.navigate import trial_ieeg, outliers_to_nan
     from ieeg.timefreq import gamma, utils
     import h5py
@@ -561,7 +521,11 @@ def extract_gamma(layout, good, ep, sub, njobs: int = -1, save_dir=None):
         out[name] = trials
     logging.info(f"{sub}: Gamma extraction done")
 
-    save_dir = os.path.join(layout.root, 'derivatives', 'gamma', sub)
+    if not save_path:
+        save_dir = os.path.join(layout.root, 'derivatives', 'gamma', sub)
+    else:
+        save_dir = os.path.join(save_path, 'derivatives', 'gamma', sub)
+    logging.info(f"{sub}: Saving Gamma to {save_dir}")
     os.makedirs(save_dir, exist_ok=True)
     h5_file = os.path.join(save_dir, f"{sub}_gamma.h5")
 

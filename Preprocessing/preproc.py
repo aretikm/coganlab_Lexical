@@ -41,35 +41,12 @@ def get_subject_list(layout, allowed_subjects=None):
 
 def get_epoch_config(general_mode):
     if general_mode == 0:
-        return ('StartCue', 'Stimulus/image', 'Stimulus/text', 'Stimulus/sound', 'GoCue/ListenSpeak', 'Response')
-    
-    elif general_mode == 1: # SPLIT STIM, NOT RESPONSE
-        epochs = tuple(
-            ["StartCue", "Response"] +
-            list(map("/".join, product(['Stimulus/image', 'Stimulus/text', 'Stimulus/sound'],
-                                       ['ListenSpeak', 'JustListen'])))
-        )
+        epochs = [
+            'Cue/Repeat/Word/CORRECT',
+            'Auditory_stim/Repeat/Word/CORRECT',
+            'Resp/Repeat/Word/CORRECT'
+        ]
         return epochs
-    
-    elif general_mode == 2: # SPLIT RESPONSE
-        epochs = tuple(["StartCue", 'Response/image/ListenSpeak', 'Response/text/ListenSpeak', 'Response/sound/ListenSpeak', 'Response/visual/ListenSpeak'])
-        return epochs
-    
-    elif general_mode == 3: # VISUAL - COMBINING IMAGE AND TEXT
-        return ('StartCue', 'Stimulus/visual/ListenSpeak')
-    
-    elif general_mode == 4: # ALL
-        epochs = tuple(
-            ["StartCue", "Response", "GoCue"] +
-            list(map("/".join, product(['Stimulus/image', 'Stimulus/text', 'Stimulus/sound', 'Stimulus/visual'], ['ListenSpeak', 'JustListen']))) + 
-            list(map("/".join, product(['Response/image', 'Response/text', 'Response/sound', 'Response/visual'], ['ListenSpeak'])))
-        )
-        return epochs
-    elif general_mode == 5: #just response, sound, and vis- for  muscle chan
-        return ("StartCue", 'Stimulus/image','Stimulus/sound', 'Response')
-    
-    elif general_mode==6:
-        return ("StartCue", "Response") #, "GoCue")
 
 
 def run_preprocessing(layout, subjects, task_list, epochs, debug, plot_in, mark):
@@ -104,10 +81,10 @@ def run_preprocessing(layout, subjects, task_list, epochs, debug, plot_in, mark)
                     ph.run_gamma_perm(layout, sub, good, epochs)
                 
                 elif sub_task == 'extract_gamma':
-                    ph.extract_gamma(layout, good, epochs, sub)
+                    ph.extract_gamma(layout, good, epochs, sub, save_path=config.SAVE_root)
                 
                 elif sub_task == 'gamma_parallel':
-                    ph.run_gamma_perm_parallel(layout, sub)
+                    ph.run_gamma_perm_parallel(layout, sub, save_path=config.SAVE_root)
                 
                 elif sub_task == 'gamma_sound':
                     ph.run_gamma_perm(layout, sub, good, epochs, base_epoch='stim_sound_LS', base_time=(0, 0.5))
@@ -141,7 +118,7 @@ def main():
     args = parse_args()
     setup_logging(args.debug)
 
-    layout = get_data("PictureNaming", root=config.LAB_root)
+    layout = get_data("LexicalDecRepNoDelay", root=config.LAB_root)
 
     subjects = get_subject_list(layout, args.subjects)
     task_list = args.tasks.split(',')
