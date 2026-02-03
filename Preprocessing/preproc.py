@@ -121,7 +121,7 @@ def main():
     layout = get_data("LexicalDecRepNoDelay", root=config.LAB_root)
 
     subjects = get_subject_list(layout, args.subjects)
-    task_list = args.tasks.split(',')
+    task_list = args.tasks.split(' ')
 
     opt = {
         "Debug": args.debug,
