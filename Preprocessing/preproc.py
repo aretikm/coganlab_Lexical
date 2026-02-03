@@ -8,6 +8,7 @@ import utils.preproc_helpers as ph
 import utils.config as config
 from ieeg.io import get_data
 import traceback
+import sys
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Preprocessing pipeline for Lexical Delay")
@@ -26,7 +27,7 @@ def setup_logging(debug):
         level=logging.INFO,
         format='%(asctime)s - %(levelname)s - %(message)s',
         datefmt='%Y-%m-%d %H:%M:%S',
-        stream=sys.stdout,
+        # stream=sys.stdout,
     )
     logger = logging.getLogger(__name__)
 
