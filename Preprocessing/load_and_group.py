@@ -17,7 +17,7 @@ if platform == 'linux':
     directory ='/hpc/home/akm87/scripts/coganlab_Lexical'
     root = '/hpc/home/akm87/workspace/Lexical_Results'
 elif platform == 'darwin':
-    directory = '/Users/areti/Documents/Duke/CoganLab/coganlab_PictureNaming'
+    directory = '/Users/areti/Documents/Duke/CoganLab/coganlab_Lexical'
 else:
     directory ='C:\\Users\\akm87\\Documents\\github\\coganlab_Lexical'
     root = 'C:\\Users\\akm87\\Box\\Lexical'
@@ -32,24 +32,27 @@ import h5py
 
 
 
-from group import load_arr_h5, get_sig_dict, save_sig, chs2atlas, format_chans
+from group import load_arr_h5_mismatch, get_sig_dict, save_sig, chs2atlas, format_chans
 from plotters import get_conjunctions
 import config as config
 import numpy as np
 
 
 def reload_data(root, subjects, conds, out_path, time):
-    print(f"Re loading zscore and mask data to {out_path}")
-    zscore = load_arr_h5(root, subjects, conds, 'zscore', timing=time, n_jobs=-1, avg=False)
-    out_f = os.path.join(out_path, 'zscore')
-    zscore.tofile(out_f)
-    print(f"Conditions Loaded: {zscore.labels[0]}\nData Shape: {zscore.shape}\nTime Range: {zscore.labels[-1][0]} to {zscore.labels[-1][-1]} s")
+    # print(f"Re loading zscore and mask data to {out_path}")
+    # zscore = load_arr_h5(root, subjects, conds, 'zscore', timing=time, n_jobs=1, avg=False)
+    # out_f = os.path.join(out_path, 'zscore')
+    # zscore.tofile(out_f)
+    # print(f"Conditions Loaded: {zscore.labels[0]}\nData Shape: {zscore.shape}\nTime Range: {zscore.labels[-1][0]} to {zscore.labels[-1][-1]} s")
 
-    mask = load_arr_h5(root, subjects, conds, 'mask', timing=time, n_jobs=-1)
-    out_f = os.path.join(out_path, 'mask')
-    mask.tofile(out_f)
-    print(f"Conditions Loaded: {mask.labels[0]}\nData Shape: {mask.shape}\nTime Range: {mask.labels[2][0]} to {mask.labels[2][-1]} s")
-
+    # mask = load_arr_h5(root, subjects, conds, 'mask', timing=time, n_jobs=-1)
+    # out_f = os.path.join(out_path, 'mask')
+    # mask.tofile(out_f)
+    # print(f"Conditions Loaded: {mask.labels[0]}\nData Shape: {mask.shape}\nTime Range: {mask.labels[2][0]} to {mask.labels[2][-1]} s")
+    
+    
+    # for lexical, planning on loading each patient specific dataset individually and combining later
+    zscore = load_arr_h5_mismatch(root, subjects, conds, 'zscore', timing=time, n_jobs=1, avg=False)
 
 def load_stats(out_path, data_type):
     # LOAD DATA FROM group_WMusc FOLDER
@@ -200,43 +203,23 @@ def test_print_files():
 out_path = os.path.join(root, 'derivatives', 'stats', 'group')
 os.makedirs(out_path, exist_ok=True)
 
-subjects =['D0077', 'D0079', 'D0081', 'D0084', 'D0085', 'D0086', 'D0088', 'D0090', 'D0093', 'D0094', 'D0096', 'D0100', 'D0101', 'D0102', 'D0105', 'D0106', 'D0107', 'D0108', 'D0119', 'D0121', 'D0122', 'D0123', 'D0125']
-conds = ['stim_sound_LS', 'stim_image_LS','stim_text_LS', 'stim_visual_LS',
-        'stim_sound_JL', 'stim_image_JL','stim_text_JL', 'stim_visual_JL',
-        'resp_sound_LS', 'resp_image_LS','resp_text_LS', 'resp_visual_LS',
-        'resp', 'go']
+subjects = ['D0024', 'D0026', 'D0027', 'D0028', 'D0029', 'D0053', 'D0054', 'D0057', 'D0063',
+            'D0065', 'D0069', 'D0071', 'D0077', 'D0086', 'D0090', 'D0092', 'D0094', 'D0100',
+            'D0121', 'D0128', 'D0133', 'D0134', 'D0137', 'D0138', 'D0140']
+conds = ['resp', 'stim']
 
 
 
 combos=[
     # special ones, before and after certain events
+    ('resp', (-0.5, 0.5), 'resp'),
     ('resp', (-0.5, 0), 'pre_resp'),
-    ('go', (-1, 0), 'pre_go'),
-    ('go', (0, 0.5), 'post_go'),
-    ('stim_sound_LS', (1, 1.5), 'post_aud'),
-    ('stim_image_LS', (1, 1.5), 'post_image'),
-    ('stim_text_LS', (1, 1.5), 'post_text'),
-    ('stim_visual_LS', (1, 1.5), 'post_visual'),
-
-    # regular ones, around stimulus presentation
-    ('stim_sound_LS', (0, 0.5), 'stim_sound_LS'),
-    ('stim_image_LS', (0, 0.5), 'stim_image_LS'),
-    ('stim_text_LS', (0, 0.5), 'stim_text_LS'),
-    ('stim_visual_LS', (0, 0.5), 'stim_visual_LS'),
-    ('stim_sound_JL', (0, 0.5), 'stim_sound_JL'),
-    ('stim_image_JL', (0, 0.5), 'stim_image_JL'),
-    ('stim_text_JL', (0, 0.5), 'stim_text_JL'),
-    ('stim_visual_JL', (0, 0.5), 'stim_visual_JL'),
-
-    # regular ones, around response
-    ('resp_sound_LS', (-0.5, 0.5), 'resp_sound_LS'),
-    ('resp_image_LS', (-0.5, 0.5), 'resp_image_LS'),
-    ('resp_text_LS', (-0.5, 0.5), 'resp_text_LS'),
-    ('resp_visual_LS', (-0.5, 0.5), 'resp_visual_LS')
+    ('stim', (0, 0.5), 'stim')
 ]
 
 if __name__ == '__main__':
-	mask = load_stats(out_path, 'mask')
-	get_roi_specific()
+	# mask = load_stats(out_path, 'mask')
+	# get_roi_specific()
+    reload_data(root, subjects, conds, out_path, time=(-2, 2))
 
 # reload_sig_idx(out_path, mask, combos)

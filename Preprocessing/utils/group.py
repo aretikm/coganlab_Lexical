@@ -114,280 +114,6 @@ def get_color(cond, value=None):
         return base
 
 
-def get_color_old(cond):
-    if 'all' in cond:
-        return (0,0,0)
-    if 'sensorimotor' in cond:
-        return (1, 0.75, 0) # orange
-    if 'sensory' in cond or 'SM' in cond or 'motor' in cond:
-        if 'sound' in cond:
-            return (0, 0, 1)
-        if 'image' in cond:
-            return (0, 1, 0)
-        if 'text' in cond:
-            return (1, 0, 0)
-        if 'visual':
-            return (1, 1, 0)
-    if 'SM' in cond:
-        if 'sound' in cond:
-            return (0,0,1) # blue?
-        if 'image' in cond:
-            return (0,1,0)
-        if 'text' in cond:
-            return (1,0,0)
-        if 'visual':
-            return (1, 1, 0)
-    if "sound" in cond or 'aud' in cond:
-        if 'JL' in cond:
-            return (0, 0.6, 1) # light blue
-        elif 'LS' in cond:
-            return (0, 0.235, 0.969) # dark blue
-        else:
-            return (1, 0, 1) #magenta
-    if "image" in cond:
-        if 'JL' in cond:
-            return (0, 1, 0) # light green
-        elif 'LS' in cond:
-            return (0, 0.639, 0.471) # dark green/teal
-        else:
-            return (1, 0, 1) #magenta
-    if 'text' in cond:
-        if 'JL' in cond:
-            return (1, 0.663, 0.663) # light pink
-        if 'LS' in cond:
-            return (1, 0.216, 0.216) # reddish
-        else:
-            return (1, 0, 1) #magenta
-    if 'visual' in cond:
-        return (0.761, 1, 0) # lime
-    if 'resp' in cond:
-        return (0.9, 0.6, 1) # purple
-    if 'go' in cond:
-        return (0.8, 1, 0.1) # yellow
-    if 'motor' in cond:
-        return(0.569, 0.561, 1)
-
-
-def stat_loader_wrapper_old(layout, conds, directory, append=False):
-    '''Loads mask data for all specified conditions, determines significant electrodes,
-    and saves these significant index sets to a file.
-    Args:
-        layout (BIDSLayout): BIDSLayout object
-        conds (list): list of conditions to load
-        directory (str): path to save the loaded data
-    '''
-    import pickle 
-    import os
-    all_sig = {} # To store {cond_name: set_of_indices}
-    for cond in conds:
-        if 'resp' in cond and 'JL' in cond:
-            continue
-        logging.info(f"Loading stats for {cond}")
-        # data_sig is len significant,
-        # sorted_idx is indices in data,
-        # chans_idx is indices in LARGE dataset
-        if cond == "pre_resp": # 0.5s before resp onset
-            data_orig = load_stats_old(layout, 'mask', "resp")
-            _, _, chans_idx = sort_onsets(data_orig, time_range=(-0.5, 0))
-        elif cond == 'post_resp': # 0 to 1.5 seconds after resp onset - CHANGING TO 0.5
-            data_orig = load_stats_old(layout, 'mask', 'resp')
-            _, _, chans_idx = sort_onsets(data_orig, time_range=(-0.5, 0.5)) # LEYAO'S PAPER USED 0-0.5s
-        elif cond == "post_go": # 0.5s before resp onset
-            data_orig = load_stats_old(layout, 'mask', "go")
-            _, _, chans_idx = sort_onsets(data_orig, time_range=(0, 0.5))
-        elif cond == "post_aud": # 1 s - 1.5s 
-            data_orig = load_stats_old(layout, 'mask', 'stim_sound_LS')
-            _, _, chans_idx = sort_onsets(data_orig, time_range=(1, 1.5))
-        elif cond == "post_image": # 1 s - 1.5s
-            data_orig = load_stats_old(layout, 'mask', 'stim_image_LS')
-            _, _, chans_idx = sort_onsets(data_orig, time_range=(1, 1.5)) 
-        elif cond == "post_text": # 1 s - 1.5 s
-            data_orig = load_stats_old(layout, 'mask', 'stim_text_LS') 
-            _, _, chans_idx = sort_onsets(data_orig, time_range=(1,1.5)) 
-        elif cond == 'post_visual': # 1s - 1.5s
-            data_orig = load_stats_old(layout, 'mask', 'stim_visual_LS')
-            _, _, chans_idx = sort_onsets(data_orig, time_range=(1,1.5))
-        elif cond == "pre_go": # -1 - 0
-            data_orig = load_stats_old(layout, 'mask', 'go')
-            _, _, chans_idx = sort_onsets(data_orig, time_range=(-1, 0))
-        else:
-            if 'resp' in cond:
-                time_range = (-0.5, 0.5)
-            else:
-                time_range = False
-            data_orig = load_stats_old(layout, 'mask', cond)
-            _, _, chans_idx = sort_onsets(data_orig, time_range=time_range)
-        
-        all_sig[cond] = chans_idx
-        logging.debug(f"Cond: {cond}, Data_orig Length:{len(data_orig)}, Chans_idx Length: {len(chans_idx)}")
-    os.makedirs(directory, exist_ok=True)
-    #Save sig indices
-    save_path = os.path.join(directory, 'sig_indices.pkl')
-    if not append:
-        with open(save_path, 'wb') as f:
-            pickle.dump(all_sig, f)
-    else:
-        with open(save_path, 'rb') as f:
-            existing_dict = pickle.load(f)
-        existing_dict.update(all_sig)
-        with open(save_path, 'wb') as f:
-            pickle.dump(existing_dict, f)
-    
-    # save data_orig
-    data_path = os.path.join(directory, 'data_orig.pkl')
-    data_dict = data_orig.to_dict()
-    with open(data_path, 'wb') as f:
-        pickle.dump(data_dict, f)
-
-
-def load_stats_old(layout, stat_type, cond, contrast: str = 'start', avg = True, exclude: list=[], include=None):
-    '''Loads ALL patient stats files into a Labeled Array to be used for data analysis
-    
-    Args:
-        - exclude is a list of subjects to exclude from the analysis. Defaults to an empty list
-            - by default excludes BAD_PATIENTS from config from the analysis. excludes is to just
-                exclude even more
-
-        - cond is condition to load. If combining data from multiple conditions, can be passed as a list
-        - contrast is for when I run time_perm stats comparing across conditions 
-            instead of just comparing to baseline
-    Returns:
-        - data (LabeledArray): (chans x time x mask)
-            - should be same size REGARDLESS OF CONDITION
-            - indices should be same too
-    '''
-    import os
-    import numpy as np
-    import mne
-    from ieeg.arrays.label import LabeledArray
-    if 'resp' in cond and 'JL' in cond:
-        return
-    logging.info(f"Loading {stat_type} for {cond} || contrast: {contrast}, exclude: {exclude}")
-    
-    # get naming convention
-    suffix = stat_type
-    if stat_type == "power" or stat_type == "zscore" or stat_type == "percent":
-        suffix += "-epo.fif"
-    else:
-        suffix += "-ave.fif"
-    
-    # pull correct function to read data
-    match stat_type:
-        case "zscore":
-            fif_read = lambda f: mne.read_epochs(f, False, preload=True)
-        case "power":
-            fif_read = lambda f: mne.read_epochs(f, False, preload=True)
-        case 'percent':
-            fif_read = lambda f: mne.read_epochs(f, False, preload=True)
-        case "significance":
-            fif_read = mne.read_evokeds
-        case "pval":
-            fif_read = mne.read_evokeds
-        case "mask":
-            fif_read = mne.read_evokeds
-
-    # get list of subjects to pull data from excluding bad patients (in config file)
-    if include is not None:
-        subjects = include
-    else:
-        subjects = layout.get(return_type='id', target="subject")
-        subjects = [s for s in subjects if s not in config.BAD_PATIENTS and s not in exclude]
-    
-    chans = []
-    data_lst = []
-    valid_subs = []
-
-    stats_dir = os.path.join(layout.root, "derivatives", "stats")
-    for i, sub in enumerate(subjects):
-        # read in .fif stats file
-        sub_stats_dir = os.path.join(stats_dir, sub, f'{cond}_v_{contrast}_{suffix}')
-        valid_subs.append(sub)
-        try:
-            sub_dataset = fif_read(sub_stats_dir)
-        except FileNotFoundError:
-            sub_stats_dir = os.path.join(stats_dir, sub, f'{cond}_{suffix}')
-            sub_dataset = fif_read(sub_stats_dir)
-        
-
-        # format correctly depending on stat type
-        match stat_type:
-            case "zscore":
-                sub_data_epo = sub_dataset._data
-                if avg:
-                    sub_data = np.mean(sub_data_epo, axis=0)
-                else:
-                    sub_data = sub_data_epo
-                sub_chans = sub_dataset.ch_names
-                if i == 0:
-                    times = sub_dataset.times
-                
-                #logging.info(f"sub: {sub}, sub_chans{len(sub_chans)},sub_dat:{sub_data.shape}")
-            case "power":
-                pass
-            case "pval":
-                pass
-            case 'percent':
-                sub_data_epo = sub_dataset._data
-                sub_data = np.mean(sub_data_epo, axis=0)
-                for dat in sub_data:
-                    if np.isnan(dat).any():
-                        pass #logging.info(f"NaN in data for {sub} {cond}")
-                sub_chans = sub_dataset.ch_names
-                if i == 0:
-                    times = sub_dataset.times
-            case "mask":
-                # data should already have bad channels removed
-                sub_data = sub_dataset[0].data # mask data (0s and 1s depending on if cluster is significant)
-
-                sub_chans = sub_dataset[0].ch_names # channel names corresponding to mask data
-
-                # # replace channel names that are wrong - do this later. Don't seem to need it rn
-                # sub_chans = [replace_value(ch) for ch in sub_chans]
-                # sub_chans = [ch for ch in sub_chans if ch is not None]
-                if i == 0:
-                    # grab time info just once
-                    times = sub_dataset[0].times
-
-        del sub_dataset # for extra mem
-
-        # logging.info("{}: sub_data shape: {}, time dim: {}, num_chans: {}".format(sub, sub_data.shape, times.shape, len(sub_chans)))
-
-        good_chans = [f"{sub} {ch}" for ch in sub_chans] # format as string: "sub chan"
-
-        data_lst.append(sub_data)
-        chans.extend(good_chans)
-
-        #logging.info("Data_list: {}, data shape: {}, chans: {}".format(len(data_lst), data_lst[i].shape, len(chans)))
-
-    # create outer data structures
-    data_raw = np.concatenate(data_lst, axis=0) # remove nesting
-    labels = [chans, times] # create labels. data is data_raw
-    data = LabeledArray(data_raw, labels)
-    return data
-
-
-def get_reader_suffix(stat_type):
-    suffix = stat_type
-    if stat_type == "power" or stat_type == "zscore" or stat_type == "percent":
-        suffix += "-epo.fif"
-    else:
-        suffix += "-ave.fif"
-    match stat_type:
-        case "zscore":
-            fif_read = lambda f: mne.read_epochs(f, False, preload=True)
-        case "power":
-            fif_read = lambda f: mne.read_epochs(f, False, preload=True)
-        case 'percent':
-            fif_read = lambda f: mne.read_epochs(f, False, preload=True)
-        case "significance":
-            fif_read = mne.read_evokeds
-        case "pval":
-            fif_read = mne.read_evokeds
-        case "mask":
-            fif_read = mne.read_evokeds
-    return fif_read, suffix
-
-
 def load_sub_cond_h5(root, sub, cond, stat_type, t, avg=True, **kwargs):
     """
     Load data for one subject and one condition from HDF5 into dict form.
@@ -427,8 +153,7 @@ def load_sub_cond_h5(root, sub, cond, stat_type, t, avg=True, **kwargs):
                 out_cond[ch] = data_crop[i]
         else:
             for ev_id, ev_label in zip(event_ids, event_labels):
-                ev = ev_label.split('/')[1]
-                ev = ev.split('.')[0]
+                ev = ev_label.split('/')[3]
                 out_cond.setdefault(ev, OrderedDict())
                 for i, ch in enumerate(ch_names):
                     try:
@@ -439,70 +164,13 @@ def load_sub_cond_h5(root, sub, cond, stat_type, t, avg=True, **kwargs):
                     except IndexError:
                         raise IndexError(f"Mismatch in sub={sub}, cond={cond}, ev={ev_label}, "
                                         f"data_crop.shape={data_crop.shape}"
-                                        f"data_crop = {data_crop}, ev_mask = {ev_mask}")
+                                        f"data_crop = {data_crop}")
 
     elif data.ndim == 2:
         for i, ch in enumerate(ch_names):
             out_cond[ch] = data_crop[i]
 
     return sub, cond, out_cond, times_crop
-
-
-def load_sub_cond(root, sub, cond, stat_type, t, avg=True, contrast: str = 'start'): 
-    from collections import OrderedDict
-    
-
-    fif_read, suffix = get_reader_suffix(stat_type)
-
-    out_cond = OrderedDict()
-    stats_dir = os.path.join(root, "derivatives", "stats")
-    sub_stats_dir = os.path.join(stats_dir, sub, f'{cond}_v_{contrast}_{suffix}')
-    try:
-        epoch = fif_read(sub_stats_dir)
-    except FileNotFoundError:
-        sub_stats_dir = os.path.join(stats_dir, sub, f'{cond}_{suffix}')
-        epoch = fif_read(sub_stats_dir)
-    tmin, tmax = t[0], t[1]
-    # print(f"TMIN AND TMAX = {tmin},{tmax}")
-    # print(f"STAT TYPE: {stat_type}")
-    match stat_type:
-        case 'zscore':
-            # from Decode import get_times
-            ep_times = epoch.times
-            t_idx_start = np.searchsorted(ep_times, tmin, side='left')
-            t_idx_end = np.searchsorted(ep_times, tmax)
-            times = ep_times[t_idx_start:t_idx_end]
-            print(f"From {times[0]} to {times[-1]} seconds")
-            data = epoch._data[..., t_idx_start:t_idx_end]
-            if avg:
-                data = np.mean(data, axis=0)
-        case 'mask':
-            epoch = epoch[0]  # grab first Evoked object
-            times = epoch.times
-            t_idx_start = np.searchsorted(times, tmin, side='left')
-            t_idx_end = np.searchsorted(times, tmax)
-            times = times[t_idx_start:t_idx_end]
-            print(f"From {times[0]} to {times[-1]} seconds")
-            data = epoch.data[:, t_idx_start:t_idx_end]
-
-    time_labels = [float(f"{v:.2f}") for v in times]
-
-    for i, ch in enumerate(epoch.ch_names):
-        if stat_type == 'zscore':
-            if avg:
-                out_cond[ch] = data[i]
-            else: # trial by trial
-                for ev, id in epoch.event_id.items():
-                    ev = ev.split('/')[1]
-                    ev = ev.split('.')[0]
-                    out_cond.setdefault(ev, {}).setdefault(ch, {}) # Making a dictionary where event (apple/duck/etc) is outer -> channels -> trials
-                    out_cond[ev][ch] = data[epoch.events[:, 2] == id, i]
-
-        elif stat_type == 'mask':
-            out_cond[ch] = data[i]
-
-    out_cond['__times__'] = time_labels
-    return sub, cond, out_cond
 
 
 def load_dict_h5(root, subjects, conds, to_load, timing, **kwargs):
@@ -533,73 +201,6 @@ def load_dict_h5(root, subjects, conds, to_load, timing, **kwargs):
     return out, times_dict
 
 
-def load_dict(root, subjects, conds, to_load, timing, **kwargs):
-    '''
-    Usage:
-        ep = ('Stimulus/image/ListenSpeak', 'Stimulus/text/ListenSpeak', 'Stimulus/sound/ListenSpeak')
-        epochs, t, names = zip(*(ph.zip_epochs(ep)))
-
-        zscore = load_dict(subjects, names, 'zscore')
-        mask = load_dict(subjects, names, 'mask')
-    
-    Args:
-        subjects (list): list of subjects from subjects = layout.get(return_type='id', target="subject")
-        conds (list): names of conditions, if using epochs, t, names = zip(*(ph.zip_epochs(ep))), pass in names
-    
-    Returns:
-        out (dictionary): structure depends on input but it'll output something split by subjects/channels/trials(if applicable)/condition(if applicable)
-            check the structure before playing around.
-
-    '''
-    from itertools import product
-    from joblib import Parallel, delayed
-    from tqdm import tqdm
-    from collections import OrderedDict
-
-    out = OrderedDict()
-    combos = product([root], subjects, conds, [to_load], [timing])
-
-    # joblib settings with some defaults
-    kwargs.setdefault("n_jobs", 1) # cpu_count())
-    kwargs.setdefault("return_as", "generator")
-    kwargs.setdefault("backend", "loky")
-    kwargs.setdefault("verbose", 0)
-
-    proc = Parallel(**kwargs)(delayed(load_sub_cond)(
-        root, subject, cond, data_type,times) for root, subject, cond, data_type, times in combos)
-    for subject, cond, result in tqdm(
-            proc,
-            total=len(subjects) * len(conds),
-            desc=f"(n_jobs={kwargs['n_jobs']}) Loading {to_load}",
-            unit="files"):
-        if result is not None:
-            out.setdefault(subject, OrderedDict())[cond] = result
-
-    return out
-
-
-def load_arr(root, subjects, conds, to_load, timing, **kwargs):
-    ''' Handles Loading in the dictionary and returns a labeledarray of the data requested
-    '''
-    from ieeg.arrays.label import LabeledArray, combine
-    dat = load_dict(root, subjects, conds, to_load, timing, **kwargs)
-    any_sub = next(iter(dat.values()))
-    any_cond = next(iter(any_sub.values()))
-    time_axis = any_cond['__times__']
-    print(f"Times: ({np.min(time_axis):.2f} - {np.max(time_axis):.2f})")
-
-    # remove time axis
-    for subj in dat:
-        for cond in dat[subj]:
-            dat[subj][cond].pop('__times__', None)
-    dat = combine(dat, [0, 2])
-    
-    data = LabeledArray.from_dict(dat)
-
-    data.labels = (data.labels[0], data.labels[1], np.round(time_axis, 2))
-    return data
-
-
 def load_arr_h5(root, subjects, conds, to_load, timing, **kwargs):
     ''' Handles Loading in the dictionary and returns a labeledarray of the data requested
     '''
@@ -618,6 +219,19 @@ def load_arr_h5(root, subjects, conds, to_load, timing, **kwargs):
         data = LabeledArray.from_dict(dat)
     data.labels = data.labels[:-1] + [time_axis]
     return data
+
+
+def load_arr_h5_mismatch(root, subjects, conds, to_load, timing, **kwargs):
+    from ieeg.arrays.label import LabeledArray, combine
+    dat, times = load_dict_h5(root, subjects, conds, to_load, timing, **kwargs)
+    avg = kwargs.get('avg', True)
+    time_axis = next(iter(times.values()))
+    if not avg:
+        dat = combine(dat, [0, 3])
+    else:
+        dat = combine(dat, [0, 2])
+
+        
 
 
 def sort_onsets(data_inp, time_range: bool = False, wide_win: bool = False):
@@ -735,8 +349,6 @@ def sort_onsets(data_inp, time_range: bool = False, wide_win: bool = False):
 #             label.set_fontsize(30)
 #             label.set_fontweight("bold")
 #     fig.savefig(os.path.join(venn_path, f'SM_venn_{name}.png'), bbox_inches='tight')
-
-
 
 
 def get_sig(data_inp, time_range=None):
