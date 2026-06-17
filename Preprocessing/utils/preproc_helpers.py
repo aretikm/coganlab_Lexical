@@ -97,7 +97,7 @@ def load_data_wrapper(layout, sub, deriv, car, mark_chans, crop_empty=False):
         good = raw
     if mark_chans:
         raw.info['bads'] = channel_outlier_marker(good, 3, 2)
-        update(raw, layout, "auto-detected from channel_outlier_marker")
+        update(raw, layout, "auto-detected from channel_`outlier_marker")
         
     
     print("Dropping bad channels: {}".format(raw.info['bads']))
