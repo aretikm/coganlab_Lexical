@@ -68,9 +68,9 @@ TASK_DISPATCH = {
     'line': lambda layout, sub, args, epochs: ph.line_filter_wrapper(layout, sub, deriv_folder='clean'),
     'wavelet': lambda layout, sub, args, epochs: ph.run_wavelet_spec(layout, sub, good=args.good, ep=epochs, plot=args.plot),
     'multitaper': lambda layout, sub, args, epochs: ph.run_multitaper_spec(layout, sub, good=args.good, ep=epochs, plot=args.plot),
-    'extract_gamma': lambda layout, sub, args, epochs: ph.extract_gamma(layout, good=args.good, ep=epochs, sub=sub, njobs=args.njobs, save_path=config.SAVE_root),
+    'extract_gamma': lambda layout, sub, args, epochs: ph.extract_gamma(layout, good=args.good, ep=epochs, sub=sub, njobs=args.njobs), #, save_path=config.SAVE_root),
     'gamma': lambda layout, sub, args, epochs: ph.run_gamma_perm(layout, sub, good=args.good, ep=epochs),
-    'gamma_parallel': lambda layout, sub, args, epochs: ph.run_gamma_perm_parallel(layout, sub, save_path=config.SAVE_root),
+    'gamma_parallel': lambda layout, sub, args, epochs: ph.run_gamma_perm_parallel(layout, sub) #, save_path=config.SAVE_root),
 }
 
 def run_preprocessing(args):
@@ -85,6 +85,7 @@ def run_preprocessing(args):
         return
 
     layout = get_data("LexicalDecRepDelay", root=config.LAB_root)
+    # layout = get_data("LexicalDecRepNoDelay", root=config.LAB_root)
     print(layout)
     
 

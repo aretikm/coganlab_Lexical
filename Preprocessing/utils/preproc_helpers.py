@@ -121,8 +121,13 @@ def zip_epochs(epochs):
     """
     special_cases = {
         'Cue/Repeat/Word/CORRECT': {'times': (-1, 1), 'name': 'start'},
-        'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 4), 'name': 'stim'},
-        'Resp/Repeat/Word/CORRECT':     {'times': (-4, 2), 'name': 'resp'},
+        'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 2), 'name': 'rep_stimon'},
+        'Delay/Repeat/Word/CORRECT' : {'times': (-2, 2), 'name': 'rep_stimoff'},
+        'Resp/Repeat/Word/CORRECT':     {'times': (-2, 2), 'name': 'rep_resp'},
+
+        'Auditory_stim/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_stimon'},
+        'Delay/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_stimoff'},
+        'Resp/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_resp'},
     }
     out_epochs, t_s, names = [], [], []
     for epoch in epochs:
