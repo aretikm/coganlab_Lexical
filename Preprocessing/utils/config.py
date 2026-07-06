@@ -12,7 +12,8 @@ HOME = os.path.expanduser("~")
 
 if platform == 'linux':
     LAB_root = os.path.join(HOME, "workspace")
-    SAVE_root = os.path.join(HOME, "workspace", "Lexical_Results")
+    DELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepDelay")
+    NODELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepNoDelay")
     # add evironment variable here
     try:
         env_var: str = os.environ['SLURM_ARRAY_TASK_ID']
@@ -25,7 +26,7 @@ elif platform == 'darwin':
     logging.info("Running on Mac")
 else:
     LAB_root = os.path.join(HOME, "Box", "CoganLab")
-    SAVE_root = os.path.join(HOME, "Box", "Lexical")
+    # SAVE_root = os.path.join(HOME, "Box", "Lexical")
     env_var = None
     logging.info("Running on Windows")
 

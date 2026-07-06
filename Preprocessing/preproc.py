@@ -13,7 +13,7 @@ import sys
 def parse_args():
     parser = argparse.ArgumentParser(description="Preprocessing pipeline for Lexical")
     parser.add_argument('--subject', type=str, required=True)
-    parser.add_argument('--tasks', nargs='+',required=True,help='List of tasks to run (options: line, wavelet, multitaper, gamma, gamma_parallel)')    
+    parser.add_argument('--tasks', nargs='+',required=True,help='List of tasks to run (options: line, wavelet, multitaper, extract_gamma, gamma_parallel)')    
     parser.add_argument('--debug', type=int, choices=[0, 1], default=0)
     parser.add_argument('--epochs', type=int, default=0)
     parser.add_argument('--plot', type=int, choices=[0, 1], default=0)
