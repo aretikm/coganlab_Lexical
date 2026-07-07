@@ -74,6 +74,8 @@ from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.linear_model import Ridge, RidgeCV
 from sklearn.metrics import make_scorer
 from sklearn.decomposition import PCA
+from sklearn.cross_decomposition import PLSRegression
+
 from aligner_utils import load_task, align_channels
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -87,6 +89,7 @@ STAT_TYPE = "zscore"
 SIG_WINDOW = (0.0, 1.0)  # seconds; a channel is "significant" if flagged anywhere in this window
 DATA_WINDOW = (0.0, 1.0) # seconds; crop X to this window (independent of sig_window)
 USE_SIG_CHANS_ONLY = False
+USE_SCORER = 'cosine'  # 'cosine' or 'r2'
 
 # TODO: point this wherever you want combined decoding outputs saved.
 SAVE_ROOT = os.path.join(LAB_root, "decode_static_lexical", "v1")
@@ -307,8 +310,10 @@ for sub in all_subs:
         y_test_z = scaler_y.transform(y_te)
 
         # Fit: RidgeCV searches ALPHAS using only the training fold (inner CV),
-        # scored by mean diagonal cosine similarity rather than default R^2.
-        ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS, scoring=cosine_scorer)
+        if USE_SCORER == 'cosine':
+            ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS, scoring=cosine_scorer)
+        elif USE_SCORER == 'r2':
+            ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS)
         ridge.fit(X_train_flat, y_train_z)
         Ws.append(ridge.coef_)
         best_alphas.append(ridge.alpha_)
