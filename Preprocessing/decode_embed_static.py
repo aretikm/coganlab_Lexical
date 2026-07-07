@@ -97,9 +97,8 @@ os.makedirs(SAVE_ROOT, exist_ok=True)
 
 N_CV_SPLITS = 10
 N_SHUFFLE = 10
-ALPHAS = np.logspace(1, 4, 10)  # np.logspace(-3, 4, 20) grid searched by RidgeCV; widen if best_alpha hits an edge
+ALPHAS = np.logspace(-3, 4, 20)  # np.logspace(-3, 4, 20) grid searched by RidgeCV; widen if best_alpha hits an edge
 ALPHA_CV_FOLDS = 5              # inner CV folds RidgeCV uses on the training data
-PLS_COMPS = [5, 10, 20, 30, 40] # PLS components to try (if using PLS regression instead of Ridge)
 BAD_CHAN_THRESH = 0.5
 BAD_TRIAL_THRESH = 0.5
 MIN_SIG_CHANS=15
@@ -310,90 +309,18 @@ for sub in all_subs:
         y_train_z = scaler_y.fit_transform(y_tr)
         y_test_z = scaler_y.transform(y_te)
 
-        # # Fit: RidgeCV searches ALPHAS using only the training fold (inner CV),
-        # if USE_SCORER == 'cosine':
-        #     ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS, scoring=cosine_scorer)
-        # elif USE_SCORER == 'r2':
-        #     ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS)
-        # ridge.fit(X_train_flat, y_train_z)
-        # Ws.append(ridge.coef_)
-        # best_alphas.append(ridge.alpha_)
+        # Fit: RidgeCV searches ALPHAS using only the training fold (inner CV),
+        if USE_SCORER == 'cosine':
+            ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS, scoring=cosine_scorer)
+        elif USE_SCORER == 'r2':
+            ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS)
+        ridge.fit(X_train_flat, y_train_z)
+        Ws.append(ridge.coef_)
+        best_alphas.append(ridge.alpha_)
 
-        # y_pred_tr = scaler_y.inverse_transform(ridge.predict(X_train_flat))
-        # y_pred_te = scaler_y.inverse_transform(ridge.predict(X_test_flat))
+        y_pred_tr = scaler_y.inverse_transform(ridge.predict(X_train_flat))
+        y_pred_te = scaler_y.inverse_transform(ridge.predict(X_test_flat))
 
-
-        inner_cv = KFold(
-            n_splits=ALPHA_CV_FOLDS,
-            shuffle=True
-        )
-        best_score = -np.inf
-        best_n_comp = None
-        for n_comp in PLS_COMPS:
-
-            inner_scores = []
-
-            for inner_tr_idx, inner_val_idx in inner_cv.split(X_train_flat):
-
-                X_inner_tr = X_train_flat[inner_tr_idx]
-                X_inner_val = X_train_flat[inner_val_idx]
-
-                y_inner_tr = y_train_z[inner_tr_idx]
-                y_inner_val = y_train_z[inner_val_idx]
-
-                pls = PLSRegression(
-                    n_components=n_comp,
-                    scale=False
-                )
-
-                pls.fit(
-                    X_inner_tr,
-                    y_inner_tr
-                )
-
-                y_val_pred_z = pls.predict(X_inner_val)
-
-                # back to original embedding space
-                y_val_pred = scaler_y.inverse_transform(y_val_pred_z)
-                y_val_true = scaler_y.inverse_transform(y_inner_val)
-
-                score = mean_diag_cosine_score(
-                    y_val_true,
-                    y_val_pred
-                )
-
-                inner_scores.append(score)
-
-            mean_inner_score = np.mean(inner_scores)
-
-            if mean_inner_score > best_score:
-                best_score = mean_inner_score
-                best_n_comp = n_comp
-
-
-        # Refit best model on ALL outer training data
-        best_pls = PLSRegression(
-            n_components=best_n_comp,
-            scale=False
-        )
-
-        best_pls.fit(
-            X_train_flat,
-            y_train_z
-        )
-
-        Ws.append(best_pls.coef_)
-
-        # Predictions on outer test set (never used for choosing n_components)
-        y_pred_tr = scaler_y.inverse_transform(
-            best_pls.predict(X_train_flat)
-        )
-
-        y_pred_te = scaler_y.inverse_transform(
-            best_pls.predict(X_test_flat)
-        )
-
-        best_alphas.append(best_n_comp)  # rename later to best_components
         
         # Save predictions
         y_tr_true.append(y_tr)
@@ -408,26 +335,12 @@ for sub in all_subs:
             y_shuff = np.random.permutation(y_tr.copy())
             y_shuff_z = scaler_y.transform(y_shuff)
 
-            # shuff_ridge = Ridge(alpha=ridge.alpha_)
-            # shuff_ridge.fit(X_train_flat, scaler_y.transform(y_shuff))
-            # fold_shuff.append(
-            #     scaler_y.inverse_transform(shuff_ridge.predict(X_test_flat))
-            # )
-            shuff_pls = PLSRegression(
-                n_components=best_n_comp,
-                scale=False
-            )
-
-            shuff_pls.fit(
-                X_train_flat,
-                y_shuff_z
-            )
-
+            shuff_ridge = Ridge(alpha=ridge.alpha_)
+            shuff_ridge.fit(X_train_flat, scaler_y.transform(y_shuff))
             fold_shuff.append(
-                scaler_y.inverse_transform(
-                    shuff_pls.predict(X_test_flat)
-                )
+                scaler_y.inverse_transform(shuff_ridge.predict(X_test_flat))
             )
+           
         y_te_pred_shuff.append(fold_shuff)
 
         print(f"  Fold {fold_i+1}/{N_CV_SPLITS} done: train={len(tr_idx)}, "
