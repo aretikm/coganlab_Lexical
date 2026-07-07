@@ -308,8 +308,7 @@ for sub in all_subs:
 
         # Fit: RidgeCV searches ALPHAS using only the training fold (inner CV),
         # scored by mean diagonal cosine similarity rather than default R^2.
-        ######################## TRYING OUT DEFAULT SCORER ##########################
-        ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS) #, scoring=cosine_scorer)
+        ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS, scoring=cosine_scorer)
         ridge.fit(X_train_flat, y_train_z)
         Ws.append(ridge.coef_)
         best_alphas.append(ridge.alpha_)
