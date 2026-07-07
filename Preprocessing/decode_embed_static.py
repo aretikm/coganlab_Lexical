@@ -75,7 +75,7 @@ from sklearn.linear_model import Ridge, RidgeCV
 from sklearn.metrics import make_scorer
 from sklearn.decomposition import PCA
 from sklearn.cross_decomposition import PLSRegression
-
+from einops import rearrange
 from aligner_utils import load_task, align_channels
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -305,6 +305,19 @@ for sub in all_subs:
         X_train_flat = scaler_X.fit_transform(X_train_flat)
         X_test_flat = scaler_X.transform(X_test_flat)
 
+        # PCA on channel dimension
+        pca = PCA(n_components=0.9)
+        X_train_temp = rearrange(X_train_flat, 'o (c t) -> (o t) c', t=X_tr.shape[-1])
+        X_test_temp = rearrange(X_test_flat, 'o (c t) -> (o t) c', t=X_te.shape[-1])
+        
+        X_train_pca = pca.fit_transform(X_train_temp)
+        X_test_pca = pca.transform(X_test_temp)
+
+        # transform back into (o (c t)) shape
+        X_train_flat = rearrange(X_train_pca, '(o t) c -> o (c t)', t=X_tr.shape[-1])
+        X_test_flat = rearrange(X_test_pca, '(o t) c -> o (c t)', t=X_te.shape[-1])
+
+
         scaler_y = StandardScaler()
         y_train_z = scaler_y.fit_transform(y_tr)
         y_test_z = scaler_y.transform(y_te)
@@ -371,7 +384,7 @@ for sub in all_subs:
     # ── 6. Save ────────────────────────────────────────────────────────────────
     np.save(os.path.join(save_dir, "X.npy"), X)
     np.save(os.path.join(save_dir, "y.npy"), y)
-    np.save(os.path.join(save_dir, "Ws.npy"), np.array(Ws))
+    # np.save(os.path.join(save_dir, "Ws.npy"), np.array(Ws))
     np.save(os.path.join(save_dir, "best_alphas.npy"), np.array(best_alphas))
     np.save(os.path.join(save_dir, "word_list.npy"), word_arr)
     np.save(os.path.join(save_dir, "keep_channels.npy"), keep_channels)
