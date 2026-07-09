@@ -45,6 +45,11 @@ Saved per subject (in <save_root>/<sub>/):
 NOTE: adjust SAVE_ROOT below to wherever you want combined Delay/NoDelay
 decoding outputs to live - it currently defaults to a "decode_static_lexical"
 folder alongside the two BIDS project roots.
+
+VERSION HISTORY:
+v1: both
+v2: delay
+v3: nodelay
 """
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -69,7 +74,7 @@ import config
 import numpy as np
 import gensim.downloader as api
 from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, GroupKFold, LeaveOneOut, LeaveOneGroupOut
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.linear_model import Ridge, RidgeCV
 from sklearn.metrics import make_scorer
@@ -90,14 +95,21 @@ SIG_WINDOW = (0.0, 1.0)  # seconds; a channel is "significant" if flagged anywhe
 DATA_WINDOW = (0.0, 1.0) # seconds; crop X to this window (independent of sig_window)
 USE_SIG_CHANS_ONLY = False
 USE_SCORER = 'cosine'  # 'cosine' or 'r2'
+MODE = 'both'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
 
-# TODO: point this wherever you want combined decoding outputs saved.
-SAVE_ROOT = os.path.join(LAB_root, "decode_static_lexical", "v1")
+
+if MODE == 'both':
+    version = 'v1'
+elif MODE == 'delay':
+    version = 'v2'
+elif MODE == 'nodelay':
+    version = 'v3'
+SAVE_ROOT = os.path.join(LAB_root, "decode_static_lexical", version)
 os.makedirs(SAVE_ROOT, exist_ok=True)
 
 N_CV_SPLITS = 10
 N_SHUFFLE = 10
-ALPHAS = np.logspace(-3, 4, 20)  # np.logspace(-3, 4, 20) grid searched by RidgeCV; widen if best_alpha hits an edge
+ALPHAS = np.logspace(1, 2, 10)  # np.logspace(-3, 4, 20) grid searched by RidgeCV; widen if best_alpha hits an edge
 ALPHA_CV_FOLDS = 5              # inner CV folds RidgeCV uses on the training data
 BAD_CHAN_THRESH = 0.5
 BAD_TRIAL_THRESH = 0.5
@@ -158,25 +170,101 @@ def sample_fold(X, y, train_idx, test_idx):
     return X_train, X_test, y_train, y_test
 
 
+def get_subs(which_root):
+    """Return a list of subject IDs in a BIDS project root."""
+    stats_path = os.path.join(which_root, "BIDS", "derivatives", "stats")
+    if not os.path.isdir(stats_path):
+        return set()
+    out = set()
+    for d in os.listdir(stats_path):
+        h5_path = os.path.join(stats_path, d, f"{d}_gamma_perm.h5")
+        if os.path.isfile(h5_path):
+            out.add(d)
+    return out
+
+
 def get_common_subjects(delay_root, nodelay_root):
     """Subjects that have a gamma_perm.h5 stats file in both BIDS projects."""
-    def subs_with_stats(which_root):
-        stats_path = os.path.join(which_root, "BIDS", "derivatives", "stats")
-        if not os.path.isdir(stats_path):
-            return set()
-        out = set()
-        for d in os.listdir(stats_path):
-            h5_path = os.path.join(stats_path, d, f"{d}_gamma_perm.h5")
-            if os.path.isfile(h5_path):
-                out.add(d)
-        return out
-
-    delay_subs = subs_with_stats(delay_root)
-    nodelay_subs = subs_with_stats(nodelay_root)
+    delay_subs = get_subs(delay_root)
+    nodelay_subs = get_subs(nodelay_root)
     common = sorted(delay_subs & nodelay_subs)
     print(f"  {len(delay_subs)} subjects in Delay, {len(nodelay_subs)} in NoDelay, "
           f"{len(common)} common.")
     return common
+
+
+def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
+    """Load and align Delay / NoDelay data for a single subject.
+    
+    allows to run single task or multiple tasks (Delay and NoDelay) for a single subject. Returns X, y, words, channels, and significant channel mask.
+    """
+    if mode == "delay":
+        X_delay, words_delay, ch_delay, sig_delay = load_task(
+            DELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+        )
+        sig_chans = sig_delay
+        word_arr = words_delay
+        if USE_SIG_CHANS_ONLY:
+            X_delay = X_delay[:, sig_chans, :]
+            ch_names = ch_delay[sig_chans]
+            print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
+        else:
+            ch_names = ch_delay
+            print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
+
+        X = X_delay.copy()
+        
+    elif mode == "nodelay":
+        X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
+            NODELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+        )
+        sig_chans = sig_nodelay
+        word_arr = words_nodelay
+        if USE_SIG_CHANS_ONLY:
+            X_nodelay = X_nodelay[:, sig_chans, :]
+            ch_names = ch_nodelay[sig_chans]
+            print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
+        else:
+            ch_names = ch_nodelay
+            print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
+
+        X = X_nodelay.copy()
+
+    elif mode == 'both':
+        X_delay, words_delay, ch_delay, sig_delay = load_task(
+            DELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+        )
+        X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
+            NODELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+        )
+        X_delay, X_nodelay, ch_names, sig_delay, sig_nodelay = align_channels(
+            X_delay, ch_delay, X_nodelay, ch_nodelay, sig_delay, sig_nodelay
+        )
+        sig_chans = sig_delay | sig_nodelay
+        n_sig = np.sum(sig_chans)
+
+        if USE_SIG_CHANS_ONLY:
+            X_delay = X_delay[:, sig_chans, :]
+            X_nodelay = X_nodelay[:, sig_chans, :]
+            ch_names = ch_names[sig_chans]
+            print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
+        else:
+            print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
+
+        X = np.concatenate([X_delay, X_nodelay], axis=0)
+        word_arr = np.concatenate([words_delay, words_nodelay])
+
+    in_vocab = np.array([w in model for w in word_arr])
+    if not in_vocab.all():
+        print(f"  Dropping {np.sum(~in_vocab)} words not in embedding vocab")
+    X = X[in_vocab]
+    word_arr = word_arr[in_vocab]
+
+    y = np.stack([model[w] for w in word_arr])
+
+    print(f"  X: {X.shape}, y: {y.shape}")
+    return X, y, word_arr, ch_names, sig_chans
+    
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -187,10 +275,16 @@ model = api.load("word2vec-google-news-300")
 # ──────────────────────────────────────────────────────────────────────────────
 # Discover subjects
 # ──────────────────────────────────────────────────────────────────────────────
-all_subs = get_common_subjects(DELAY_root, NODELAY_root)
+
+if MODE == 'both':
+    all_subs = get_common_subjects(DELAY_root, NODELAY_root)
+elif MODE == 'delay':
+    all_subs = get_subs(DELAY_root)
+elif MODE == 'nodelay':
+    all_subs = get_subs(NODELAY_root)
 print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
-# all_subs = ['D0100']
+all_subs = ['D0024']
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Per-subject loop
@@ -204,56 +298,7 @@ for sub in all_subs:
     os.makedirs(save_dir, exist_ok=True)
 
     # ── 1. Load + align Delay / NoDelay data ─────────────────────────────────
-    try:
-        X_delay, words_delay, ch_delay, sig_delay = load_task(
-            DELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
-        )
-        X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-            NODELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
-        )
-    except Exception as e:
-        print(f"  [SKIP] Could not load task data: {e}")
-        continue
-
-    try:
-        X_delay, X_nodelay, ch_names, sig_delay, sig_nodelay = align_channels(
-            X_delay, ch_delay, X_nodelay, ch_nodelay, sig_delay, sig_nodelay
-        )
-    except Exception as e:
-        print(f"  [SKIP] Could not align channels: {e}")
-        continue
-
-    # A channel counts as significant if flagged in EITHER dataset.
-    # (Swap to `sig_delay & sig_nodelay` if you want "significant in both" instead.)
-    sig_chans = sig_delay | sig_nodelay
-    n_sig = np.sum(sig_chans)
-    
-
-    if USE_SIG_CHANS_ONLY:
-        if n_sig < MIN_SIG_CHANS:
-            print(f"  [SKIP] Only {n_sig} significant channels (< {MIN_SIG_CHANS}).")
-            continue
-        X_delay = X_delay[:, sig_chans, :]
-        X_nodelay = X_nodelay[:, sig_chans, :]
-        ch_names = ch_names[sig_chans]
-        print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
-    else:
-        print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
- 
-
-    X = np.concatenate([X_delay, X_nodelay], axis=0)
-    word_arr = np.concatenate([words_delay, words_nodelay])
-    print(f"  Raw X: {X.shape}, {len(word_arr)} words")
-
-    # ── 2. Drop words missing from the embedding vocabulary ──────────────────
-    in_vocab = np.array([w in model for w in word_arr])
-    if not in_vocab.all():
-        print(f"  Dropping {np.sum(~in_vocab)} words not in embedding vocab")
-    X = X[in_vocab]
-    word_arr = word_arr[in_vocab]
-
-    y = np.stack([model[w] for w in word_arr])
-    print(f"  X: {X.shape}, y: {y.shape}")
+    X, y, word_arr, ch_names, sig_chans = load_data(MODE, sub, COND, STAT_TYPE, model, SIG_WINDOW, DATA_WINDOW)
 
     # ── 3. Clean NaNs (bad channels / bad trials) ─────────────────────────────
     X, keep_channels = drop_bad_channels(X, BAD_CHAN_THRESH)
@@ -274,9 +319,11 @@ for sub in all_subs:
     # appear only twice) to support stratification at N_CV_SPLITS folds. Since
     # this is a regression task (predicting continuous embeddings) rather than
     # word classification, exact per-fold word-class balance isn't required.
-    cv = KFold(n_splits=N_CV_SPLITS, shuffle=True)
+    # cv = GroupKFold(n_splits=N_CV_SPLITS, shuffle=True)
+    cv = KFold(n_splits=N_CV_SPLITS, shuffle=True, random_state=42)
     try:
         splits = list(cv.split(X))
+        # splits = list(cv.split(X, y, groups=word_arr))
     except ValueError as e:
         print(f"  [SKIP] Could not build {N_CV_SPLITS}-fold splits: {e}")
         continue
@@ -306,16 +353,16 @@ for sub in all_subs:
         X_test_flat = scaler_X.transform(X_test_flat)
 
         # PCA on channel dimension
-        pca = PCA(n_components=0.9)
-        X_train_temp = rearrange(X_train_flat, 'o (c t) -> (o t) c', t=X_tr.shape[-1])
-        X_test_temp = rearrange(X_test_flat, 'o (c t) -> (o t) c', t=X_te.shape[-1])
+        # pca = PCA(n_components=0.9)
+        # X_train_temp = rearrange(X_train_flat, 'o (c t) -> (o t) c', t=X_tr.shape[-1])
+        # X_test_temp = rearrange(X_test_flat, 'o (c t) -> (o t) c', t=X_te.shape[-1])
         
-        X_train_pca = pca.fit_transform(X_train_temp)
-        X_test_pca = pca.transform(X_test_temp)
+        # X_train_pca = pca.fit_transform(X_train_temp)
+        # X_test_pca = pca.transform(X_test_temp)
 
-        # transform back into (o (c t)) shape
-        X_train_flat = rearrange(X_train_pca, '(o t) c -> o (c t)', t=X_tr.shape[-1])
-        X_test_flat = rearrange(X_test_pca, '(o t) c -> o (c t)', t=X_te.shape[-1])
+        # # transform back into (o (c t)) shape
+        # X_train_flat = rearrange(X_train_pca, '(o t) c -> o (c t)', t=X_tr.shape[-1])
+        # X_test_flat = rearrange(X_test_pca, '(o t) c -> o (c t)', t=X_te.shape[-1])
 
 
         scaler_y = StandardScaler()
