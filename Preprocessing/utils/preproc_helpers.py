@@ -119,15 +119,30 @@ def zip_epochs(epochs):
     Returns a zip object of (epoch, times, name) tuples.
     'visual' is split into 'Stimulus/image' and 'Stimulus/text' with appropriate names.
     """
+    # special_cases = {
+    #     'Cue/Repeat/Word/CORRECT': {'times': (-1, 1), 'name': 'start'},
+    #     'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 2), 'name': 'rep_stimon'},
+    #     'Delay/Repeat/Word/CORRECT' : {'times': (-2, 2), 'name': 'rep_stimoff'},
+    #     'Resp/Repeat/Word/CORRECT':     {'times': (-2, 2), 'name': 'rep_resp'},
+
+    #     'Auditory_stim/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_stimon'},
+    #     'Delay/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_stimoff'},
+    #     'Resp/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_resp'},
+    # }
+    # out_epochs, t_s, names = [], [], []
+    # for epoch in epochs:
+    #     if epoch in special_cases:
+    #         case = special_cases[epoch]
+    #         out_epochs.append(epoch)
+    #         t_s.append(case['times'])
+    #         names.append(case['name'])
+       
+    # print(f"Epochs: {out_epochs}, Times: {t_s}, Conds: {names}")
+    # return zip(out_epochs, t_s, names)
     special_cases = {
         'Cue/Repeat/Word/CORRECT': {'times': (-1, 1), 'name': 'start'},
-        'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 2), 'name': 'rep_stimon'},
-        'Delay/Repeat/Word/CORRECT' : {'times': (-2, 2), 'name': 'rep_stimoff'},
-        'Resp/Repeat/Word/CORRECT':     {'times': (-2, 2), 'name': 'rep_resp'},
-
-        'Auditory_stim/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_stimon'},
-        'Delay/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_stimoff'},
-        'Resp/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_resp'},
+        'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 4), 'name': 'stim'},
+        'Resp/Repeat/Word/CORRECT':     {'times': (-4, 2), 'name': 'resp'},
     }
     out_epochs, t_s, names = [], [], []
     for epoch in epochs:
@@ -136,7 +151,7 @@ def zip_epochs(epochs):
             out_epochs.append(epoch)
             t_s.append(case['times'])
             names.append(case['name'])
-       
+
     print(f"Epochs: {out_epochs}, Times: {t_s}, Conds: {names}")
     return zip(out_epochs, t_s, names)
 
@@ -442,6 +457,7 @@ def run_gamma_perm_parallel(layout, sub, base_epoch: str = 'start', base_time: t
             events = f[name]["events"][:]
             event_ids = f[name]["event_ids"][:]
             event_labels = np.array(f[name]["event_labels"][:], dtype="S")
+            logging.info(f"EVENT LABELS: {event_labels}")
         
         # crop baseline to -0.5 to 0 s
         t0_idx = np.searchsorted(times_full, base_time[0])

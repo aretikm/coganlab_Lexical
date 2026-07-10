@@ -200,7 +200,7 @@ def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
     """
     if mode == "delay":
         X_delay, words_delay, ch_delay, sig_delay = load_task(
-            DELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+            DELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
         )
         sig_chans = sig_delay
         word_arr = words_delay
@@ -216,7 +216,7 @@ def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
         
     elif mode == "nodelay":
         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-            NODELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+            NODELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
         )
         sig_chans = sig_nodelay
         word_arr = words_nodelay
@@ -232,10 +232,10 @@ def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
 
     elif mode == 'both':
         X_delay, words_delay, ch_delay, sig_delay = load_task(
-            DELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+            DELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
         )
         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-            NODELAY_root, sub, COND, STAT_TYPE, model, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+            NODELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
         )
         X_delay, X_nodelay, ch_names, sig_delay, sig_nodelay = align_channels(
             X_delay, ch_delay, X_nodelay, ch_nodelay, sig_delay, sig_nodelay
@@ -284,7 +284,7 @@ elif MODE == 'nodelay':
     all_subs = get_subs(NODELAY_root)
 print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
-all_subs = ['D0024']
+all_subs = ['D0069']
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Per-subject loop
@@ -431,7 +431,7 @@ for sub in all_subs:
     # ── 6. Save ────────────────────────────────────────────────────────────────
     np.save(os.path.join(save_dir, "X.npy"), X)
     np.save(os.path.join(save_dir, "y.npy"), y)
-    # np.save(os.path.join(save_dir, "Ws.npy"), np.array(Ws))
+    np.save(os.path.join(save_dir, "Ws.npy"), np.array(Ws))
     np.save(os.path.join(save_dir, "best_alphas.npy"), np.array(best_alphas))
     np.save(os.path.join(save_dir, "word_list.npy"), word_arr)
     np.save(os.path.join(save_dir, "keep_channels.npy"), keep_channels)

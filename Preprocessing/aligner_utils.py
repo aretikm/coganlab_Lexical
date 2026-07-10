@@ -18,7 +18,7 @@ import pandas as pd
 import h5py
 
 
-def load_task(which_root, sub, cond, stat_type, model, sig_window=(0.0, 1.0), data_window=(0.0, 1.0)):
+def load_task(which_root, sub, cond, stat_type, sig_window=(0.0, 1.0), data_window=(0.0, 1.0)):
     stats_path = os.path.join(which_root, "BIDS", "derivatives", "stats")
     h5_gamma_perm = os.path.join(stats_path, sub, f"{sub}_gamma_perm.h5")
 
@@ -104,21 +104,21 @@ def align_channels(X1, ch1, X2, ch2, sig1=None, sig2=None):
 
 
 if __name__ == "__main__":
-    import gensim.downloader as api
+    # import gensim.downloader as api
 
-    model = api.load("word2vec-google-news-300")
+    # model = api.load("word2vec-google-news-300")
     DELAY_root = '/hpc/home/akm87/workspace/BIDS-1.0_LexicalDecRepDelay'
     NODELAY_root = '/hpc/home/akm87/workspace/BIDS-1.0_LexicalDecRepNoDelay'
 
-    sub = 'D0100'
+    sub = 'D0024'
     cond = 'stim'
     stat_type = 'zscore'
 
     X_delay, words_delay, ch_delay, sig_delay = load_task(
-        DELAY_root, sub, cond, stat_type, model
+        DELAY_root, sub, cond, stat_type
     )
     X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-        NODELAY_root, sub, cond, stat_type, model
+        NODELAY_root, sub, cond, stat_type
     )
 
     X_delay, X_nodelay, ch_names, sig_delay, sig_nodelay = align_channels(
@@ -133,6 +133,6 @@ if __name__ == "__main__":
 
     X = np.concatenate([X_delay, X_nodelay], axis=0)
     word_arr = np.concatenate([words_delay, words_nodelay])
-    y = np.stack([model[w] for w in word_arr])
+    # y = np.stack([model[w] for w in word_arr])
 
     print(f"X shape: {X.shape}, y shape: {y.shape}, ch_names: {len(ch_names)}")
