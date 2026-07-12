@@ -119,30 +119,18 @@ def zip_epochs(epochs):
     Returns a zip object of (epoch, times, name) tuples.
     'visual' is split into 'Stimulus/image' and 'Stimulus/text' with appropriate names.
     """
-    # special_cases = {
-    #     'Cue/Repeat/Word/CORRECT': {'times': (-1, 1), 'name': 'start'},
-    #     'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 2), 'name': 'rep_stimon'},
-    #     'Delay/Repeat/Word/CORRECT' : {'times': (-2, 2), 'name': 'rep_stimoff'},
-    #     'Resp/Repeat/Word/CORRECT':     {'times': (-2, 2), 'name': 'rep_resp'},
-
-    #     'Auditory_stim/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_stimon'},
-    #     'Delay/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_stimoff'},
-    #     'Resp/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'dec_resp'},
-    # }
-    # out_epochs, t_s, names = [], [], []
-    # for epoch in epochs:
-    #     if epoch in special_cases:
-    #         case = special_cases[epoch]
-    #         out_epochs.append(epoch)
-    #         t_s.append(case['times'])
-    #         names.append(case['name'])
-       
-    # print(f"Epochs: {out_epochs}, Times: {t_s}, Conds: {names}")
-    # return zip(out_epochs, t_s, names)
     special_cases = {
         'Cue/Repeat/Word/CORRECT': {'times': (-1, 1), 'name': 'start'},
-        'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 4), 'name': 'stim'},
-        'Resp/Repeat/Word/CORRECT':     {'times': (-4, 2), 'name': 'resp'},
+        'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 2), 'name': 'repeat_stimon'},
+        'Delay/Repeat/Word/CORRECT' : {'times': (-2, 2), 'name': 'repeat_stimoff'},
+        'Resp/Repeat/Word/CORRECT':     {'times': (-2, 2), 'name': 'repeat_resp'},
+
+        'Auditory_stim/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'decision_stimon'},
+        'Delay/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'decision_stimoff'},
+        'Resp/Yes_No/Word/CORRECT': {'times': (-2, 2), 'name': 'decision_resp'},
+
+        'Auditory_stim/:=:/Word/CORRECT': {'times': (-2, 2), 'name': 'passive_stimon'},
+        'Delay/:=:/Word/CORRECT': {'times': (-2, 2), 'name': 'passive_stimoff'},
     }
     out_epochs, t_s, names = [], [], []
     for epoch in epochs:
@@ -151,9 +139,24 @@ def zip_epochs(epochs):
             out_epochs.append(epoch)
             t_s.append(case['times'])
             names.append(case['name'])
-
+       
     print(f"Epochs: {out_epochs}, Times: {t_s}, Conds: {names}")
     return zip(out_epochs, t_s, names)
+    # special_cases = {
+    #     'Cue/Repeat/Word/CORRECT': {'times': (-1, 1), 'name': 'start'},
+    #     'Auditory_stim/Repeat/Word/CORRECT':       {'times': (-2, 4), 'name': 'rep_stim'},
+    #     'Resp/Repeat/Word/CORRECT':     {'times': (-4, 2), 'name': 'resp'},
+    # }
+    # out_epochs, t_s, names = [], [], []
+    # for epoch in epochs:
+    #     if epoch in special_cases:
+    #         case = special_cases[epoch]
+    #         out_epochs.append(epoch)
+    #         t_s.append(case['times'])
+    #         names.append(case['name'])
+
+    # print(f"Epochs: {out_epochs}, Times: {t_s}, Conds: {names}")
+    # return zip(out_epochs, t_s, names)
 
 
 def plot_specs(layout, sub, good, ep):
@@ -451,13 +454,17 @@ def run_gamma_perm_parallel(layout, sub, base_epoch: str = 'start', base_time: t
         if name == base_epoch:
             return None # skip baseline
 
-        with h5py.File(h5_gamma_file, "r") as f:
-            sig1 = f[name]["data"][:]
-            times = f[name]["times"][:]
-            events = f[name]["events"][:]
-            event_ids = f[name]["event_ids"][:]
-            event_labels = np.array(f[name]["event_labels"][:], dtype="S")
-            logging.info(f"EVENT LABELS: {event_labels}")
+        try:
+            with h5py.File(h5_gamma_file, "r") as f:
+                sig1 = f[name]["data"][:]
+                times = f[name]["times"][:]
+                events = f[name]["events"][:]
+                event_ids = f[name]["event_ids"][:]
+                event_labels = np.array(f[name]["event_labels"][:], dtype="S")
+                logging.info(f"EVENT LABELS: {event_labels}")
+        except Exception as e:
+            logging.error(f"{sub}: Error loading data for {name}: {e}")
+            return None
         
         # crop baseline to -0.5 to 0 s
         t0_idx = np.searchsorted(times_full, base_time[0])
@@ -531,7 +538,11 @@ def extract_gamma(layout, good, ep, sub, njobs: int = -1, save_path=None):
         times[0] = t[0] - 0.5
         times[1] = t[1] + 0.5
 
-        trials = trial_ieeg(good, epoch, times, preload=True)
+        try:
+            trials = trial_ieeg(good, epoch, times, preload=True)
+        except Exception as e:
+            logging.error(f"{sub}: Error extracting trials for {name}: {e}")
+            continue
         outliers_to_nan(trials, outliers=10)
 
         gamma.extract(trials, copy=False, n_jobs=njobs)
@@ -589,14 +600,14 @@ def plot_gamma_mask(mask, epoch_mask, gamma_dir, fname):
 
 if __name__ == "__main__":
     # testing funcs
-    from itertools import product
-    from ieeg.io import get_data
-    import config as config
-    layout = get_data("PictureNaming", root=config.LAB_root)
-    sub='D0077'
-    ep = ('Stimulus')
-    epochs, t, names = zip(*(zip_epochs(ep)))
-    good = load_data_wrapper(layout, sub, deriv="cleanWMusc", car=True, mark_chans=False)
-    extract_gamma(layout, good, ep, sub)
-
+    # from itertools import product
+    # from ieeg.io import get_data
+    # import config as config
+    # layout = get_data("PictureNaming", root=config.LAB_root)
+    # sub='D0077'
+    # ep = ('Stimulus')
+    # epochs, t, names = zip(*(zip_epochs(ep)))
+    # good = load_data_wrapper(layout, sub, deriv="cleanWMusc", car=True, mark_chans=False)
+    # extract_gamma(layout, good, ep, sub)
+    print('compiled')
     

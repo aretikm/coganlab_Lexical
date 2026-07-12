@@ -58,6 +58,8 @@ def get_epoch_config(epoch_mode):
         epochs = [
             'Cue/Repeat/Word/CORRECT',
             'Auditory_stim/Repeat/Word/CORRECT',
+            'Auditory_stim/Yes_No/Word/CORRECT',
+            'Auditory_stim/:=:/Word/CORRECT',
             'Resp/Repeat/Word/CORRECT'
         ]
         return epochs
@@ -84,8 +86,8 @@ def run_preprocessing(args):
         logging.warning(f"{sub} is in BAD_PATIENTS. Skipping.")
         return
 
-    # layout = get_data("LexicalDecRepDelay", root=config.LAB_root)
-    layout = get_data("LexicalDecRepNoDelay", root=config.LAB_root)
+    layout = get_data("LexicalDecRepDelay", root=config.LAB_root)
+    # layout = get_data("LexicalDecRepNoDelay", root=config.LAB_root)
     print(layout)
     
 
