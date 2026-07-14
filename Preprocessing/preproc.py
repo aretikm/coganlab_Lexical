@@ -86,8 +86,8 @@ def run_preprocessing(args):
         logging.warning(f"{sub} is in BAD_PATIENTS. Skipping.")
         return
 
-    layout = get_data("LexicalDecRepDelay", root=config.LAB_root)
-    # layout = get_data("LexicalDecRepNoDelay", root=config.LAB_root)
+    # layout = get_data("LexicalDecRepDelay", root=config.LAB_root)
+    layout = get_data("LexicalDecRepNoDelay", root=config.LAB_root)
     print(layout)
     
 

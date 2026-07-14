@@ -17,8 +17,152 @@ import numpy as np
 import pandas as pd
 import h5py
 
+def _resolve_conds(available_conds, cond):
+    """Turn the user-facing `cond` argument into a concrete list of condition
+    group names that exist in this subject's h5 file.
+ 
+    `cond` can be:
+      - an exact group name ('repeat_stimon')             -> [that name]
+      - a list/tuple/set of exact names                    -> the subset present
+      - a substring not matching any exact name ('stimon')  -> every present
+        group name containing that substring
+    """
+    if isinstance(cond, (list, tuple, set)):
+        resolved = [c for c in cond if c in available_conds]
+        missing = [c for c in cond if c not in available_conds]
+        if missing:
+            print(f"  [load_task] requested cond(s) not found, skipping: {missing}")
+        if not resolved:
+            raise ValueError(f"None of the requested conds {list(cond)} were found "
+                              f"among available conds {available_conds}")
+        return resolved
+ 
+    if cond in available_conds:
+        return [cond]
+ 
+    resolved = [c for c in available_conds if cond in c]
+    if not resolved:
+        raise ValueError(f"No condition matches '{cond}' (exact or substring) "
+                          f"among available conds {available_conds}")
+    return resolved
 
+
+
+def _load_single_cond(f, cond, stat_type, sig_window, data_window):
+    """Load one condition group from an already-open h5py.File, returning the
+    same pieces the original single-cond load_task computed."""
+    X = np.array(f[cond][stat_type])
+ 
+    ch_names_raw = np.array([
+        ch.decode("utf-8") for ch in f[cond]["ch_names"][:]
+    ])
+    keep_ch_mask = ch_names_raw != "Trigger"
+    ch_names = ch_names_raw[keep_ch_mask]
+ 
+    mask = np.array(f[cond]["mask"])
+    mask = mask[keep_ch_mask]
+ 
+    times = np.array(f[cond]["times"])
+ 
+    events = np.array(f[cond]["events"])
+    event_ids = np.array(f[cond]["event_ids"])
+    event_labels = np.array([
+        s.decode("utf-8") for s in f[cond]["event_labels"][:]
+    ])
+ 
+    words = [
+        lab.split("/")[-2] if "/" in lab else lab
+        for lab in event_labels
+    ]
+    id_to_word = dict(zip(event_ids, words))
+    trial_words = np.array([id_to_word[e] for e in events])
+ 
+    time_win = (times >= sig_window[0]) & (times <= sig_window[1])
+    sig_chans = mask[:, time_win].any(axis=1)
+ 
+    if data_window is not None:
+        data_time_win = (times >= data_window[0]) & (times <= data_window[1])
+        X = X[:, :, data_time_win]
+        times = times[data_time_win]
+ 
+    return dict(X=X, trial_words=trial_words, ch_names=ch_names,
+                sig_chans=sig_chans, times=times)
+
+
+def _concat_conds(per_cond, resolved_conds):
+    """Channel-align and concatenate multiple loaded conditions along the
+    trial axis into one X / trial_words / ch_names / sig_chans set."""
+    if len(per_cond) == 1:
+        d = per_cond[0]
+        return d["X"], d["trial_words"], d["ch_names"], d["sig_chans"]
+ 
+    # Channels should already match across conds recorded in the same
+    # session, but don't assume it - take the intersection (order = first
+    # cond's order) and warn if any condition needed trimming.
+    common_ch = per_cond[0]["ch_names"]
+    for d in per_cond[1:]:
+        if not np.array_equal(d["ch_names"], common_ch):
+            common_ch = np.array([c for c in common_ch if c in set(d["ch_names"])])
+    if any(not np.array_equal(d["ch_names"], common_ch) for d in per_cond):
+        print(f"  [load_task] channel sets differ across {resolved_conds}; "
+              f"using {len(common_ch)} common channels")
+ 
+    # Time axis should match after identical data_window cropping; if it
+    # doesn't (e.g. slightly different sampling per cond), trim every
+    # condition down to the shortest one rather than failing outright.
+    min_t = min(d["X"].shape[-1] for d in per_cond)
+    if any(d["X"].shape[-1] != min_t for d in per_cond):
+        print(f"  [load_task] time-axis length differs across {resolved_conds}; "
+              f"trimming all to {min_t} samples")
+ 
+    Xs, words_list, sig_list = [], [], []
+    for d, c in zip(per_cond, resolved_conds):
+        ch_idx = np.array([np.where(d["ch_names"] == ch)[0][0] for ch in common_ch])
+        Xs.append(d["X"][:, ch_idx, :min_t])
+        words_list.append(d["trial_words"])
+        sig_list.append(d["sig_chans"][ch_idx])
+        print(f"    + {c}: {d['X'].shape[0]} trials, {len(ch_idx)} channels")
+ 
+    X = np.concatenate(Xs, axis=0)
+    trial_words = np.concatenate(words_list)
+    # Channel counts as significant if flagged in ANY included condition
+    sig_chans = np.any(np.stack(sig_list, axis=0), axis=0)
+ 
+    return X, trial_words, common_ch, sig_chans
+ 
+ 
 def load_task(which_root, sub, cond, stat_type, sig_window=(0.0, 1.0), data_window=(0.0, 1.0)):
+    """
+    `cond` can be:
+      - an exact condition name, e.g. 'repeat_stimon' (original behavior)
+      - a substring, e.g. 'stimon', matched against every condition group
+        present for this subject (so for a subject with repeat_stimon,
+        decision_stimon, and passive_stimon, 'stimon' loads all three; for a
+        subject missing passive_stimon, it loads whichever two exist)
+      - an explicit list/tuple of condition names, e.g. ['repeat_stimon',
+        'decision_stimon'] - only those present for this subject are used,
+        with a printed note for any missing ones
+ 
+    All matched conditions are loaded, channel-aligned, and concatenated
+    along the trial axis into one X / trial_words array. Per-channel
+    significance (sig_chans) is OR'd across every included condition - a
+    channel counts as significant if it's flagged significant in ANY of them.
+    """
+    stats_path = os.path.join(which_root, "BIDS", "derivatives", "stats")
+    h5_gamma_perm = os.path.join(stats_path, sub, f"{sub}_gamma_perm.h5")
+ 
+    with h5py.File(h5_gamma_perm, "r") as f:
+        available_conds = list(f.keys())
+        resolved_conds = _resolve_conds(available_conds, cond)
+        print(f"  [load_task] cond={cond!r} -> {resolved_conds}")
+ 
+        per_cond = [_load_single_cond(f, c, stat_type, sig_window, data_window)
+                    for c in resolved_conds]
+ 
+    return _concat_conds(per_cond, resolved_conds)
+
+
+def load_task_single(which_root, sub, cond, stat_type, sig_window=(0.0, 1.0), data_window=(0.0, 1.0)):
     stats_path = os.path.join(which_root, "BIDS", "derivatives", "stats")
     h5_gamma_perm = os.path.join(stats_path, sub, f"{sub}_gamma_perm.h5")
 

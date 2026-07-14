@@ -104,7 +104,7 @@ elif MODE == 'delay':
     version = 'v2'
 elif MODE == 'nodelay':
     version = 'v3'
-SAVE_ROOT = os.path.join(LAB_root, "decode_static_lexical", version)
+SAVE_ROOT = os.path.join(LAB_root, "decode_lexical", 'decode_embed', version)
 os.makedirs(SAVE_ROOT, exist_ok=True)
 
 N_CV_SPLITS = 10
@@ -284,7 +284,7 @@ elif MODE == 'nodelay':
     all_subs = get_subs(NODELAY_root)
 print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
-all_subs = ['D0071']
+# all_subs = ['D0071']
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Per-subject loop
