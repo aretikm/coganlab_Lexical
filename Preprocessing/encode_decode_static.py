@@ -36,11 +36,27 @@ Saved per subject (in <save_root>/<sub>/):
     shuff_corr_mats.npy    - per fold, (N_SHUFFLE, n_test, n_candidates_fold)
                              same, but using an encoding model fit on
                              permuted embedding<->HG correspondence
+    global_shuff_corr_mats.npy - per fold, (N_SHUFFLE, n_test, n_global_candidates)
+                             global-candidate-set analogue of shuff_corr_mats.npy
     real_accs.npy / real5_accs.npy / real_meancorr.npy
                            - per-fold top-1 / top-5 identification accuracy,
                              and mean correlation assigned to the true word
     shuff_accs.npy / shuff5_accs.npy / shuff_meancorr.npy
-                           - same, chance-level (shuffled) versions
+                           - (n_folds, N_SHUFFLE) PER-SHUFFLE chance-level
+                             versions of the above (not pre-averaged over
+                             shuffles - see "Design decisions")
+    shuff_accs_mean.npy / shuff5_accs_mean.npy / shuff_meancorr_mean.npy
+                           - (n_folds,) convenience fold-mean-over-shuffles,
+                             i.e. what shuff_accs.npy etc. used to contain
+    global_real_accs.npy / global_real5_accs.npy / global_real_meancorr.npy
+                           - same as real_* but scored against the subject's
+                             whole task vocabulary instead of the fold-local
+                             candidate set
+    global_shuff_accs.npy / global_shuff5_accs.npy / global_shuff_meancorr.npy
+                           - (n_folds, N_SHUFFLE) PER-SHUFFLE chance-level
+                             global-candidate versions
+    global_shuff_accs_mean.npy / global_shuff5_accs_mean.npy / global_shuff_meancorr_mean.npy
+                           - (n_folds,) convenience fold-mean-over-shuffles
     metrics.txt            - human-readable summary
 
 ## Design decisions
@@ -69,6 +85,17 @@ Saved per subject (in <save_root>/<sub>/):
 - Chance-level baseline: re-fit the encoding model with the trial<->embedding
   correspondence shuffled (mirrors the shuffling approach in
   decode_embed_static.py), then repeat the same identification procedure.
+- Shuffle summaries (shuff_accs / shuff5_accs / shuff_meancorr and their
+  global_* counterparts) are saved PER SHUFFLE, i.e. shape (n_folds,
+  N_SHUFFLE), rather than pre-averaged over N_SHUFFLE into a single number
+  per fold. This preserves the full null distribution so you can compute a
+  proper per-subject null (e.g. for a permutation p-value) instead of only a
+  point estimate. Fold-mean convenience versions are saved alongside with a
+  "_mean" suffix for quick summaries. The full per-shuffle correlation
+  matrices were already being saved for the fold-candidate case
+  (shuff_corr_mats.npy); the global-candidate case now has the same
+  (global_shuff_corr_mats.npy), so nothing about the shuffle distribution is
+  discarded in either candidate scheme.
 - CV is a plain KFold on word identity (word_arr) - there is no
   sentence/trial grouping to preserve, since each row of X is already a
   standalone word presentation.
@@ -84,10 +111,18 @@ SAVE_ENCODING_WEIGHTS (default False) to avoid runaway disk usage - the
 per-candidate correlation matrices are saved unconditionally instead, since
 they're what you need for identification analysis and are much smaller.
 
+CAUTION: global_shuff_corr_mats.npy is (N_SHUFFLE, n_test, n_global_candidates)
+PER FOLD - with a large global vocabulary this can be substantially bigger
+than shuff_corr_mats.npy (which only has n_candidates_fold candidates, a
+subset of the global vocab). Expect it to dominate this script's disk usage.
+
 VERSION HISTORY:
 v1: both
 v2: delay
 v3: nodelay
+v4: save full per-shuffle accuracy/meancorr distributions (not just fold
+    means) for both fold-candidate and global-candidate shuffles; add
+    global_shuff_corr_mats.npy to match the existing shuff_corr_mats.npy
 """
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -126,7 +161,7 @@ COND = "stimon"
 STAT_TYPE = "zscore"
 SIG_WINDOW = (0.0, 1.0)  # seconds; a channel is "significant" if flagged anywhere in this window
 DATA_WINDOW = (0.0, 1.0) # seconds; crop X to this window (independent of sig_window)
-USE_SIG_CHANS_ONLY = False
+USE_SIG_CHANS_ONLY = True
 MODE = 'both'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
 
 
@@ -144,7 +179,7 @@ SAVE_ROOT = os.path.join(LAB_root, "decode_lexical", 'encode_decode', version)
 os.makedirs(SAVE_ROOT, exist_ok=True)
 
 N_CV_SPLITS = 10
-N_SHUFFLE = 10
+N_SHUFFLE = 50
 ALPHAS = np.logspace(1, 2, 10)  # np.logspace(-3, 4, 20) grid searched by RidgeCV; widen if best_alpha hits an edge
 ALPHA_CV_FOLDS = 5              # inner CV folds RidgeCV uses on the training data
 BAD_CHAN_THRESH = 0.5
@@ -399,7 +434,11 @@ for sub in all_subs:
     candidate_words_per_fold = []  # per fold: (n_candidates_fold,) unique test-fold words
     real_corr_mats = []     # per fold: (n_test, n_candidates_fold)
     shuff_corr_mats = []    # per fold: (N_SHUFFLE, n_test, n_candidates_fold)
+    global_shuff_corr_mats = []  # per fold: (N_SHUFFLE, n_test, n_global_candidates)
     real_accs, real5_accs, real_meancorr = [], [], []
+    # NOTE: these three now hold, per fold, a (N_SHUFFLE,) array rather than a
+    # scalar - i.e. the per-shuffle accuracy/mean-corr distribution, not just
+    # its mean. See module docstring "Design decisions".
     shuff_accs, shuff5_accs, shuff_meancorr = [], [], []
     global_real_accs, global_real5_accs, global_real_meancorr = [], [], []
     global_shuff_accs, global_shuff5_accs, global_shuff_meancorr = [], [], []
@@ -525,33 +564,55 @@ for sub in all_subs:
                 fold_shuff_corr_global[s, i] = pearson_corr_rows(X_test_z[i],X_pred_global_shuff)
 
         shuff_corr_mats.append(fold_shuff_corr)
+        global_shuff_corr_mats.append(fold_shuff_corr_global)
+
+        # ── Fold-candidate shuffle summaries: keep PER-SHUFFLE values -----
         shuff_order = np.argsort(fold_shuff_corr, axis=2)[:, :, ::-1]
         shuff_ranks = np.array([
             [np.where(shuff_order[s, i] == true_idx[i])[0][0] for i in range(len(te_idx))]
             for s in range(N_SHUFFLE)
         ])
-        shuff_accs.append(float(np.mean(shuff_ranks == 0)))
-        shuff5_accs.append(float(np.mean(shuff_ranks < min(5, n_candidates))))
-        shuff_meancorr.append(float(np.mean(fold_shuff_corr[:, np.arange(len(te_idx)), true_idx])))
+        # (N_SHUFFLE,) arrays - one accuracy/mean-corr value per shuffle,
+        # averaged only over this fold's test trials (not over shuffles).
+        shuff_accs.append(np.mean(shuff_ranks == 0, axis=1))
+        shuff5_accs.append(np.mean(shuff_ranks < min(5, n_candidates), axis=1))
+        shuff_meancorr.append(
+            np.mean(fold_shuff_corr[:, np.arange(len(te_idx)), true_idx], axis=1)
+        )
 
+        # ── Global-candidate shuffle summaries: keep PER-SHUFFLE values ---
         global_shuff_order = np.argsort(fold_shuff_corr_global, axis=2)[:, :, ::-1]
         global_shuff_ranks = np.array([
             [np.where(global_shuff_order[s, i] == true_idx_global[i])[0][0] for i in range(len(te_idx))]
             for s in range(N_SHUFFLE)
         ])
-        global_shuff_accs.append(float(np.mean(global_shuff_ranks == 0)))
-        global_shuff5_accs.append(float(np.mean(global_shuff_ranks < min(5, n_global_candidates))))
-        global_shuff_meancorr.append(float(np.mean(fold_shuff_corr_global[:, np.arange(len(te_idx)), true_idx_global])))
+        global_shuff_accs.append(np.mean(global_shuff_ranks == 0, axis=1))
+        global_shuff5_accs.append(np.mean(global_shuff_ranks < min(5, n_global_candidates), axis=1))
+        global_shuff_meancorr.append(
+            np.mean(fold_shuff_corr_global[:, np.arange(len(te_idx)), true_idx_global], axis=1)
+        )
 
         
     # ── 5. Summary across folds ────────────────────────────────────────────────
+    # shuff_accs etc. are now lists of (N_SHUFFLE,) arrays, one per fold, all
+    # the same length (N_SHUFFLE) since they're already averaged over each
+    # fold's (varying) number of test trials - safe to stack into
+    # (n_folds, N_SHUFFLE) and take a plain mean over both axes for a
+    # single-number summary.
+    shuff_accs_arr = np.stack(shuff_accs)              # (n_folds, N_SHUFFLE)
+    shuff5_accs_arr = np.stack(shuff5_accs)
+    shuff_meancorr_arr = np.stack(shuff_meancorr)
+    global_shuff_accs_arr = np.stack(global_shuff_accs)
+    global_shuff5_accs_arr = np.stack(global_shuff5_accs)
+    global_shuff_meancorr_arr = np.stack(global_shuff_meancorr)
+
     print("\nFold candidates")
-    print(f"Top-1 : {np.mean(real_accs):.4f}")
-    print(f"Top-5 : {np.mean(real5_accs):.4f}")
+    print(f"Top-1 : {np.mean(real_accs):.4f}  (shuffled: {np.mean(shuff_accs_arr):.4f})")
+    print(f"Top-5 : {np.mean(real5_accs):.4f}  (shuffled: {np.mean(shuff5_accs_arr):.4f})")
 
     print("\nAll candidates")
-    print(f"Top-1 : {np.mean(global_real_accs):.4f}")
-    print(f"Top-5 : {np.mean(global_real5_accs):.4f}")
+    print(f"Top-1 : {np.mean(global_real_accs):.4f}  (shuffled: {np.mean(global_shuff_accs_arr):.4f})")
+    print(f"Top-5 : {np.mean(global_real5_accs):.4f}  (shuffled: {np.mean(global_shuff5_accs_arr):.4f})")
 
 
     # ── 6. Save ────────────────────────────────────────────────────────────────
@@ -578,20 +639,39 @@ for sub in all_subs:
     # folds since both fold sizes AND n_candidates differ fold to fold now.
     np.save(os.path.join(save_dir, "real_corr_mats.npy"),  to_object_array(real_corr_mats))
     np.save(os.path.join(save_dir, "shuff_corr_mats.npy"), to_object_array(shuff_corr_mats))
+    # Global-candidate analogue of shuff_corr_mats.npy - previously computed
+    # but never saved. n_global_candidates is fixed across folds (whole
+    # subject's vocab), but n_test still varies fold to fold, so this stays
+    # ragged too.
+    np.save(os.path.join(save_dir, "global_shuff_corr_mats.npy"), to_object_array(global_shuff_corr_mats))
 
     np.save(os.path.join(save_dir, "real_meancorr.npy"),  np.array(real_meancorr))
     np.save(os.path.join(save_dir, "real_accs.npy"),      np.array(real_accs))
     np.save(os.path.join(save_dir, "real5_accs.npy"),     np.array(real5_accs))
-    np.save(os.path.join(save_dir, "shuff_meancorr.npy"), np.array(shuff_meancorr))
-    np.save(os.path.join(save_dir, "shuff_accs.npy"),     np.array(shuff_accs))
-    np.save(os.path.join(save_dir, "shuff5_accs.npy"),    np.array(shuff5_accs))
+
+    # Per-shuffle (n_folds, N_SHUFFLE) arrays - the full null distribution,
+    # not just its fold-mean.
+    np.save(os.path.join(save_dir, "shuff_meancorr.npy"), shuff_meancorr_arr)
+    np.save(os.path.join(save_dir, "shuff_accs.npy"),     shuff_accs_arr)
+    np.save(os.path.join(save_dir, "shuff5_accs.npy"),    shuff5_accs_arr)
+    # Convenience fold-mean-over-shuffles versions (what shuff_accs.npy etc.
+    # used to contain before this patch).
+    np.save(os.path.join(save_dir, "shuff_meancorr_mean.npy"), shuff_meancorr_arr.mean(axis=1))
+    np.save(os.path.join(save_dir, "shuff_accs_mean.npy"),     shuff_accs_arr.mean(axis=1))
+    np.save(os.path.join(save_dir, "shuff5_accs_mean.npy"),    shuff5_accs_arr.mean(axis=1))
 
     np.save(os.path.join(save_dir, "global_real_meancorr.npy"),np.array(global_real_meancorr))
     np.save(os.path.join(save_dir, "global_real_accs.npy"),np.array(global_real_accs))
     np.save(os.path.join(save_dir, "global_real5_accs.npy"),np.array(global_real5_accs))
-    np.save(os.path.join(save_dir, "global_shuff_meancorr.npy"),np.array(global_shuff_meancorr))
-    np.save(os.path.join(save_dir, "global_shuff_accs.npy"),np.array(global_shuff_accs))
-    np.save(os.path.join(save_dir, "global_shuff5_accs.npy"),np.array(global_shuff5_accs))
+
+    # Per-shuffle (n_folds, N_SHUFFLE) arrays for the global-candidate case.
+    np.save(os.path.join(save_dir, "global_shuff_meancorr.npy"), global_shuff_meancorr_arr)
+    np.save(os.path.join(save_dir, "global_shuff_accs.npy"),     global_shuff_accs_arr)
+    np.save(os.path.join(save_dir, "global_shuff5_accs.npy"),    global_shuff5_accs_arr)
+    # Convenience fold-mean-over-shuffles versions.
+    np.save(os.path.join(save_dir, "global_shuff_meancorr_mean.npy"), global_shuff_meancorr_arr.mean(axis=1))
+    np.save(os.path.join(save_dir, "global_shuff_accs_mean.npy"),     global_shuff_accs_arr.mean(axis=1))
+    np.save(os.path.join(save_dir, "global_shuff5_accs_mean.npy"),    global_shuff5_accs_arr.mean(axis=1))
 
     with open(os.path.join(save_dir, "metrics.txt"), "w") as f:
         f.write(f"Subject: {sub}\n")
@@ -604,6 +684,8 @@ for sub in all_subs:
         f.write("\n===== Fold candidates =====\n")
         f.write(f"Mean real top-1 acc:  {np.mean(real_accs):.6f}\n")
         f.write(f"Mean real top-5 acc:  {np.mean(real5_accs):.6f}\n")
+        f.write(f"Mean shuff top-1 acc (over folds & shuffles): {np.mean(shuff_accs_arr):.6f}\n")
+        f.write(f"Mean shuff top-5 acc (over folds & shuffles): {np.mean(shuff5_accs_arr):.6f}\n")
         f.write(f"Chance top-1: {np.mean(1.0/np.array(n_candidates_per_fold)):.6f}\n")
         f.write(f"Chance top-5: {np.mean(np.minimum(1.0,5.0/np.array(n_candidates_per_fold))):.6f}\n")
 
@@ -611,8 +693,8 @@ for sub in all_subs:
         f.write(f"Number of global candidates: {n_global_candidates}\n")
         f.write(f"Mean real top-1 acc:  {np.mean(global_real_accs):.6f}\n")
         f.write(f"Mean real top-5 acc:  {np.mean(global_real5_accs):.6f}\n")
-        f.write(f"Mean shuff top-1 acc: {np.mean(global_shuff_accs):.6f}\n")
-        f.write(f"Mean shuff top-5 acc: {np.mean(global_shuff5_accs):.6f}\n")
+        f.write(f"Mean shuff top-1 acc (over folds & shuffles): {np.mean(global_shuff_accs_arr):.6f}\n")
+        f.write(f"Mean shuff top-5 acc (over folds & shuffles): {np.mean(global_shuff5_accs_arr):.6f}\n")
         f.write(f"Chance top-1: {1.0/n_global_candidates:.6f}\n")
         f.write(f"Chance top-5: {min(5.0/n_global_candidates, 1.0):.6f}\n")
 

@@ -93,7 +93,7 @@ COND = "stim"
 STAT_TYPE = "zscore"
 SIG_WINDOW = (0.0, 1.0)  # seconds; a channel is "significant" if flagged anywhere in this window
 DATA_WINDOW = (0.0, 1.0) # seconds; crop X to this window (independent of sig_window)
-USE_SIG_CHANS_ONLY = False
+USE_SIG_CHANS_ONLY = True
 USE_SCORER = 'cosine'  # 'cosine' or 'r2'
 MODE = 'both'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
 
@@ -104,6 +104,10 @@ elif MODE == 'delay':
     version = 'v2'
 elif MODE == 'nodelay':
     version = 'v3'
+
+if USE_SIG_CHANS_ONLY:
+    version += '_sigchans'
+
 SAVE_ROOT = os.path.join(LAB_root, "decode_lexical", 'decode_embed', version)
 os.makedirs(SAVE_ROOT, exist_ok=True)
 
