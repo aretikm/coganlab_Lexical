@@ -305,7 +305,7 @@ elif MODE == 'nodelay':
     all_subs = get_subs(NODELAY_root)
 print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
-# all_subs = ['D0071']
+all_subs = ['D0071']
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Per-subject loop
@@ -456,6 +456,7 @@ for sub in all_subs:
     np.save(os.path.join(save_dir, "best_alphas.npy"), np.array(best_alphas))
     np.save(os.path.join(save_dir, "word_list.npy"), word_arr)
     np.save(os.path.join(save_dir, "keep_channels.npy"), keep_channels)
+    np.save(os.path.join(save_dir, "sig_chans.npy"), sig_chans)
     np.save(os.path.join(save_dir, "keep_trials.npy"), keep_trials)
     np.save(os.path.join(save_dir, "keep_chan_names.npy"), keep_chan_names)
     np.save(os.path.join(save_dir, "tr_idx.npy"), np.array(tr_idxs, dtype=object))
