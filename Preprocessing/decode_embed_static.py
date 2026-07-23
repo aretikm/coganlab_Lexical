@@ -89,7 +89,7 @@ from aligner_utils import load_task, align_channels
 LAB_root = config.LAB_root
 DELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepDelay")
 NODELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepNoDelay")
-COND = "stim"
+COND = "stimon"
 STAT_TYPE = "zscore"
 SIG_WINDOW = (0.0, 1.0)  # seconds; a channel is "significant" if flagged anywhere in this window
 DATA_WINDOW = (0.0, 1.0) # seconds; crop X to this window (independent of sig_window)
@@ -105,14 +105,14 @@ elif MODE == 'delay':
 elif MODE == 'nodelay':
     version = 'v3'
 
-if USE_SIG_CHANS_ONLY:
-    version += '_sigchans'
+if COND == 'stimon':
+    version += '_allstimon'
 
 SAVE_ROOT = os.path.join(LAB_root, "decode_lexical", 'decode_embed', version)
 os.makedirs(SAVE_ROOT, exist_ok=True)
 
 N_CV_SPLITS = 10
-N_SHUFFLE = 10
+N_SHUFFLE = 50
 ALPHAS = np.logspace(1, 2, 10)  # np.logspace(-3, 4, 20) grid searched by RidgeCV; widen if best_alpha hits an edge
 ALPHA_CV_FOLDS = 5              # inner CV folds RidgeCV uses on the training data
 BAD_CHAN_THRESH = 0.5
@@ -122,6 +122,23 @@ MIN_SIG_CHANS=15
 # ──────────────────────────────────────────────────────────────────────────────
 # Helper functions
 # ──────────────────────────────────────────────────────────────────────────────
+def to_object_array(lst):
+    """Safely build a 1-D object array from a list of per-fold arrays whose
+    shapes may differ across folds (e.g. KFold splits aren't perfectly even,
+    and now that candidates are test-fold-local, n_candidates itself varies
+    fold to fold too).
+
+    np.array(lst, dtype=object) is NOT safe for this: if several items happen
+    to share a shape and only one or two differ, numpy's shape-inference
+    tries to build a uniform array first and can raise a broadcasting error
+    instead of falling back to object storage. Pre-allocating and assigning
+    by index sidesteps that entirely.
+    """
+    arr = np.empty(len(lst), dtype=object)
+    for i, item in enumerate(lst):
+        arr[i] = item
+    return arr
+
 
 def drop_bad_channels(X, threshold=0.5):
     if X.size == 0:

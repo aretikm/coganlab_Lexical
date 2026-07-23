@@ -291,7 +291,7 @@ def get_common_subjects(delay_root, nodelay_root):
     return common
 
 
-def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
+def load_data(mode, sub, model):
     """Load and align Delay / NoDelay data for a single subject.
     
     allows to run single task or multiple tasks (Delay and NoDelay) for a single subject. Returns X, y, words, channels, and significant channel mask.
