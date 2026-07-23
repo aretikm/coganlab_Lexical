@@ -305,7 +305,7 @@ elif MODE == 'nodelay':
     all_subs = get_subs(NODELAY_root)
 print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
-all_subs = ['D0071']
+# all_subs = ['D0071']
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Per-subject loop
