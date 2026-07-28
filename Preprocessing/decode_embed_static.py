@@ -89,14 +89,15 @@ from aligner_utils import load_task, align_channels
 LAB_root = config.LAB_root
 DELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepDelay")
 NODELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepNoDelay")
-COND = "stimon"
+COND_DELAY = "stimon"
+COND_NODELAY = "passive_stimon"
 STAT_TYPE = "zscore"
-SIG_WINDOW = (0.0, 1.0)  # seconds; a channel is "significant" if flagged anywhere in this window
-DATA_WINDOW = (0.0, 1.0) # seconds; crop X to this window (independent of sig_window)
+SIG_WINDOW = (0.0, 1)  # seconds; a channel is "significant" if flagged anywhere in this window
+DATA_WINDOW = (0.0, 1) # seconds; crop X to this window (independent of sig_window)
 USE_SIG_CHANS_ONLY = True
 USE_SCORER = 'cosine'  # 'cosine' or 'r2'
 MODE = 'both'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
-
+# PCA_EMBED_DIM = 50  # int for fixed n_components, or float in (0,1) for variance-explained
 
 if MODE == 'both':
     version = 'v1'
@@ -105,10 +106,12 @@ elif MODE == 'delay':
 elif MODE == 'nodelay':
     version = 'v3'
 
-if COND == 'stimon':
+if COND_DELAY == 'stimon' and COND_NODELAY == 'stimon':
     version += '_allstimon'
+else:
+    version += f"_delay-{COND_DELAY}_nodelay-{COND_NODELAY}"
 
-SAVE_ROOT = os.path.join(LAB_root, "decode_lexical", 'decode_embed', version)
+SAVE_ROOT = os.path.join(LAB_root, "decode_lexical", 'decode_embed', f"{version}")
 os.makedirs(SAVE_ROOT, exist_ok=True)
 
 N_CV_SPLITS = 10
@@ -214,37 +217,111 @@ def get_common_subjects(delay_root, nodelay_root):
     return common
 
 
-def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
-    """Load and align Delay / NoDelay data for a single subject.
+# def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
+#     """Load and align Delay / NoDelay data for a single subject.
     
-    allows to run single task or multiple tasks (Delay and NoDelay) for a single subject. Returns X, y, words, channels, and significant channel mask.
+#     allows to run single task or multiple tasks (Delay and NoDelay) for a single subject. Returns X, y, words, channels, and significant channel mask.
+#     """
+#     if mode == "delay":
+#         X_delay, words_delay, ch_delay, sig_delay = load_task(
+#             DELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+#         )
+#         sig_chans = sig_delay
+#         word_arr = words_delay
+#         if USE_SIG_CHANS_ONLY:
+#             X_delay = X_delay[:, sig_chans, :]
+#             ch_names = ch_delay[sig_chans]
+#             print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
+#         else:
+#             ch_names = ch_delay
+#             print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
+
+#         X = X_delay.copy()
+        
+#     elif mode == "nodelay":
+#         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
+#             NODELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+#         )
+#         sig_chans = sig_nodelay
+#         word_arr = words_nodelay
+#         if USE_SIG_CHANS_ONLY:
+#             X_nodelay = X_nodelay[:, sig_chans, :]
+#             ch_names = ch_nodelay[sig_chans]
+#             print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
+#         else:
+#             ch_names = ch_nodelay
+#             print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
+
+#         X = X_nodelay.copy()
+
+#     elif mode == 'both':
+#         X_delay, words_delay, ch_delay, sig_delay = load_task(
+#             DELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+#         )
+#         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
+#             NODELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+#         )
+#         X_delay, X_nodelay, ch_names, sig_delay, sig_nodelay = align_channels(
+#             X_delay, ch_delay, X_nodelay, ch_nodelay, sig_delay, sig_nodelay
+#         )
+#         sig_chans = sig_delay | sig_nodelay
+#         n_sig = np.sum(sig_chans)
+
+#         if USE_SIG_CHANS_ONLY:
+#             X_delay = X_delay[:, sig_chans, :]
+#             X_nodelay = X_nodelay[:, sig_chans, :]
+#             ch_names = ch_names[sig_chans]
+#             print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
+#         else:
+#             print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
+
+#         X = np.concatenate([X_delay, X_nodelay], axis=0)
+#         word_arr = np.concatenate([words_delay, words_nodelay])
+
+#     in_vocab = np.array([w in model for w in word_arr])
+#     if not in_vocab.all():
+#         print(f"  Dropping {np.sum(~in_vocab)} words not in embedding vocab")
+#     X = X[in_vocab]
+#     word_arr = word_arr[in_vocab]
+
+#     y = np.stack([model[w] for w in word_arr])
+
+#     print(f"  X: {X.shape}, y: {y.shape}")
+#     return X, y, word_arr, ch_names, sig_chans
+    
+def load_data(mode, sub, cond_delay, cond_nodelay, stat_type, model, sig_window, data_window):
+    """Load and align Delay / NoDelay data for a single subject.
+
+    cond_delay is used for the Delay root, cond_nodelay for the NoDelay root -
+    these can differ (e.g. all stimon conditions from Delay, but only the
+    passive condition from NoDelay).
     """
     if mode == "delay":
         X_delay, words_delay, ch_delay, sig_delay = load_task(
-            DELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+            DELAY_root, sub, cond_delay, stat_type, sig_window=sig_window, data_window=data_window
         )
         sig_chans = sig_delay
         word_arr = words_delay
         if USE_SIG_CHANS_ONLY:
             X_delay = X_delay[:, sig_chans, :]
             ch_names = ch_delay[sig_chans]
-            print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
+            print(f"  Keeping {np.sum(sig_chans)}/{len(sig_chans)} significant channels")
         else:
             ch_names = ch_delay
             print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
 
         X = X_delay.copy()
-        
+
     elif mode == "nodelay":
         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-            NODELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+            NODELAY_root, sub, cond_nodelay, stat_type, sig_window=sig_window, data_window=data_window
         )
         sig_chans = sig_nodelay
         word_arr = words_nodelay
         if USE_SIG_CHANS_ONLY:
             X_nodelay = X_nodelay[:, sig_chans, :]
             ch_names = ch_nodelay[sig_chans]
-            print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
+            print(f"  Keeping {np.sum(sig_chans)}/{len(sig_chans)} significant channels")
         else:
             ch_names = ch_nodelay
             print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
@@ -253,10 +330,10 @@ def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
 
     elif mode == 'both':
         X_delay, words_delay, ch_delay, sig_delay = load_task(
-            DELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+            DELAY_root, sub, cond_delay, stat_type, sig_window=sig_window, data_window=data_window
         )
         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-            NODELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
+            NODELAY_root, sub, cond_nodelay, stat_type, sig_window=sig_window, data_window=data_window
         )
         X_delay, X_nodelay, ch_names, sig_delay, sig_nodelay = align_channels(
             X_delay, ch_delay, X_nodelay, ch_nodelay, sig_delay, sig_nodelay
@@ -285,8 +362,6 @@ def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
 
     print(f"  X: {X.shape}, y: {y.shape}")
     return X, y, word_arr, ch_names, sig_chans
-    
-
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Load model once (shared across subjects)
@@ -319,7 +394,7 @@ for sub in all_subs:
     os.makedirs(save_dir, exist_ok=True)
 
     # ── 1. Load + align Delay / NoDelay data ─────────────────────────────────
-    X, y, word_arr, ch_names, sig_chans = load_data(MODE, sub, COND, STAT_TYPE, model, SIG_WINDOW, DATA_WINDOW)
+    X, y, word_arr, ch_names, sig_chans = load_data(MODE, sub, COND_DELAY, COND_NODELAY, STAT_TYPE, model, SIG_WINDOW, DATA_WINDOW)
 
     # ── 3. Clean NaNs (bad channels / bad trials) ─────────────────────────────
     X, keep_channels = drop_bad_channels(X, BAD_CHAN_THRESH)
@@ -385,10 +460,17 @@ for sub in all_subs:
         # X_train_flat = rearrange(X_train_pca, '(o t) c -> o (c t)', t=X_tr.shape[-1])
         # X_test_flat = rearrange(X_test_pca, '(o t) c -> o (c t)', t=X_te.shape[-1])
 
+        # TRYING OUT PCA ON Y
+        # PCA on embedding space — fit on train only to avoid leakage
+        # pca_y = PCA(n_components=PCA_EMBED_DIM)
+        # y_tr_pca = pca_y.fit_transform(y_tr)
+        # y_te_pca = pca_y.transform(y_te)
 
         scaler_y = StandardScaler()
         y_train_z = scaler_y.fit_transform(y_tr)
         y_test_z = scaler_y.transform(y_te)
+        # y_train_z = scaler_y.fit_transform(y_tr_pca)
+        # y_test_z = scaler_y.transform(y_te_pca)
 
         # Fit: RidgeCV searches ALPHAS using only the training fold (inner CV),
         if USE_SCORER == 'cosine':
@@ -402,6 +484,10 @@ for sub in all_subs:
         y_pred_tr = scaler_y.inverse_transform(ridge.predict(X_train_flat))
         y_pred_te = scaler_y.inverse_transform(ridge.predict(X_test_flat))
 
+        ## PCA INVERSE TRANSFORM
+        # y_pred_tr = pca_y.inverse_transform(y_pred_tr)
+        # y_pred_te = pca_y.inverse_transform(y_pred_te)
+
         
         # Save predictions
         y_tr_true.append(y_tr)
@@ -414,12 +500,17 @@ for sub in all_subs:
         fold_shuff = []
         for _ in range(N_SHUFFLE):
             y_shuff = np.random.permutation(y_tr.copy())
+            ## PCA ON Y SHUFF
+            # y_shuff_pca = pca_y.transform(y_shuff)
+            # y_shuff_z = scaler_y.transform(y_shuff_pca)
             y_shuff_z = scaler_y.transform(y_shuff)
+            
 
             shuff_ridge = Ridge(alpha=ridge.alpha_)
-            shuff_ridge.fit(X_train_flat, scaler_y.transform(y_shuff))
+            shuff_ridge.fit(X_train_flat, y_shuff_z)
+            pred_shuff = scaler_y.inverse_transform(shuff_ridge.predict(X_test_flat))
             fold_shuff.append(
-                scaler_y.inverse_transform(shuff_ridge.predict(X_test_flat))
+                pred_shuff
             )
            
         y_te_pred_shuff.append(fold_shuff)
