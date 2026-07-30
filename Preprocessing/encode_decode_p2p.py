@@ -272,273 +272,508 @@ print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
 # all_subs = ['D0071']
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Per-subject loop
-# ──────────────────────────────────────────────────────────────────────────────
-for sub in all_subs:
-    print(f"\n{'='*60}")
-    print(f"  Subject: {sub}")
-    print(f"{'='*60}")
+def all_percep_fold_produc(all_subs):
+    # ──────────────────────────────────────────────────────────────────────────────
+    # Per-subject loop
+    # ──────────────────────────────────────────────────────────────────────────────
+    for sub in all_subs:
+        print(f"\n{'='*60}")
+        print(f"  Subject: {sub}")
+        print(f"{'='*60}")
 
-    save_dir = os.path.join(SAVE_ROOT, f"sub-{sub}")
-    os.makedirs(save_dir, exist_ok=True)
+        save_dir = os.path.join(SAVE_ROOT, f"sub-{sub}")
+        os.makedirs(save_dir, exist_ok=True)
 
-    # ── 1. Load + align perception / production pools ────────────────────────
-    (X_perc, y_perc, words_perc), (X_prod, y_prod, words_prod), ch_names, sig_chans = \
-        load_data_cross(sub, model, SIG_WINDOW, DATA_WINDOW)
+        # ── 1. Load + align perception / production pools ────────────────────────
+        (X_perc, y_perc, words_perc), (X_prod, y_prod, words_prod), ch_names, sig_chans = \
+            load_data_cross(sub, model, SIG_WINDOW, DATA_WINDOW)
 
-    # ── 2. Clean NaNs (channel intersection, trials independent) ─────────────
-    X_perc, X_prod, keep_channels, keep_trials_perc, keep_trials_prod = clean_cross(
-        X_perc, X_prod, BAD_CHAN_THRESH, BAD_TRIAL_THRESH
-    )
-    y_perc, words_perc = y_perc[keep_trials_perc], words_perc[keep_trials_perc]
-    y_prod, words_prod = y_prod[keep_trials_prod], words_prod[keep_trials_prod]
-    keep_chan_names = ch_names[keep_channels]
-
-    X_perc = fill_nans(X_perc)
-    X_prod = fill_nans(X_prod)
-
-    if X_prod.shape[0] < N_CV_SPLITS:
-        print(f"  [SKIP] Too few production trials ({X_prod.shape[0]}) for {N_CV_SPLITS}-fold scoring.")
-        continue
-    if X_perc.shape[0] < ALPHA_CV_FOLDS * 2:
-        print(f"  [SKIP] Too few perception trials ({X_perc.shape[0]}) to fit reliably.")
-        continue
-
-    print(f"  Clean perception (HG/Embed): {X_perc.shape} / {y_perc.shape}")
-    print(f"  Clean production (HG/Embed): {X_prod.shape} / {y_prod.shape}")
-
-    # ── 3. Fit ONE encoding model on all perception data ──────────────────────
-    X_perc_flat = X_perc.reshape(X_perc.shape[0], -1)
-    X_prod_flat = X_prod.reshape(X_prod.shape[0], -1)
-
-    scaler_X = StandardScaler()
-    X_perc_z = scaler_X.fit_transform(X_perc_flat)
-    X_prod_z = scaler_X.transform(X_prod_flat)
-
-    scaler_E = StandardScaler()
-    E_perc_z = scaler_E.fit_transform(y_perc)
-
-    # Global candidate vocabulary = unique words in the PRODUCTION pool.
-    global_candidate_words = np.unique(words_prod)
-    global_candidate_embed = np.stack([model[w] for w in global_candidate_words])
-    global_word_to_idx = {w: i for i, w in enumerate(global_candidate_words)}
-    n_global_candidates = len(global_candidate_words)
-    E_global_z = scaler_E.transform(global_candidate_embed)
-
-    ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS)
-    ridge.fit(E_perc_z, X_perc_z)
-    best_alpha = ridge.alpha_
-    print(f"  Fit on {X_perc.shape[0]} perception trials, alpha={best_alpha:.4g}")
-    if SAVE_ENCODING_WEIGHTS:
-        np.save(os.path.join(save_dir, "Ws.npy"), ridge.coef_)
-
-    # Predicted HG pattern for every global (production-vocab) candidate,
-    # from the real perception-fit model - computed ONCE.
-    X_pred_global = ridge.predict(E_global_z)  # (n_global_candidates, n_flat_features)
-
-    # ── 4. Shuffled-null encoding models: fit ONCE each on perception (shuffled
-    # embedding<->HG correspondence), predict global-candidate patterns ONCE
-    # each. Folds below only index into these fixed predictions.
-    X_pred_global_shuff = np.zeros((N_SHUFFLE, n_global_candidates, X_prod_z.shape[1]))
-    for s in range(N_SHUFFLE):
-        perm = np.random.permutation(len(E_perc_z))
-        shuff_ridge = Ridge(alpha=best_alpha)
-        shuff_ridge.fit(E_perc_z[perm], X_perc_z)
-        X_pred_global_shuff[s] = shuff_ridge.predict(E_global_z)
-
-    # ── 5. KFold on PRODUCTION only, purely to chunk scoring into folds ───────
-    cv = KFold(n_splits=N_CV_SPLITS, shuffle=True, random_state=42)
-    try:
-        splits = list(cv.split(X_prod))
-    except ValueError as e:
-        print(f"  [SKIP] Could not build {N_CV_SPLITS}-fold production splits: {e}")
-        continue
-
-    te_idxs = []
-    y_te_word = []
-    candidate_words_per_fold = []
-    n_candidates_per_fold = []
-    real_corr_mats = []
-    shuff_corr_mats = []
-    global_shuff_corr_mats = []
-    real_accs, real5_accs, real_meancorr = [], [], []
-    shuff_accs, shuff5_accs, shuff_meancorr = [], [], []
-    global_real_accs, global_real5_accs, global_real_meancorr = [], [], []
-    global_shuff_accs, global_shuff5_accs, global_shuff_meancorr = [], [], []
-
-    for fold_i, (_, te_idx) in enumerate(splits):
-        te_idxs.append(te_idx)
-        words_te = words_prod[te_idx]
-        y_te_word.append(words_te)
-        X_te_z = X_prod_z[te_idx]
-
-        # Fold-local candidate set: unique words in THIS fold's test trials,
-        # indexed into the fixed global candidate arrays (no re-prediction).
-        candidate_words = np.unique(words_te)
-        cand_idx_global = np.array([global_word_to_idx[w] for w in candidate_words])
-        word_to_idx = {w: i for i, w in enumerate(candidate_words)}
-        n_candidates = len(candidate_words)
-        candidate_words_per_fold.append(candidate_words)
-        n_candidates_per_fold.append(n_candidates)
-
-        X_pred_cand = X_pred_global[cand_idx_global]                      # real, fold-local
-        X_pred_cand_shuff = X_pred_global_shuff[:, cand_idx_global, :]    # shuff, fold-local
-
-        # ── Real: fold-local identification ──────────────────────────────────
-        fold_corr = np.zeros((len(te_idx), n_candidates))
-        for i in range(len(te_idx)):
-            fold_corr[i] = pearson_corr_rows(X_te_z[i], X_pred_cand)
-        real_corr_mats.append(fold_corr)
-
-        true_idx = np.array([word_to_idx[w] for w in words_te])
-        order = np.argsort(fold_corr, axis=1)[:, ::-1]
-        ranks = np.array([np.where(order[i] == true_idx[i])[0][0] for i in range(len(te_idx))])
-        real_accs.append(float(np.mean(ranks == 0)))
-        real5_accs.append(float(np.mean(ranks < min(5, n_candidates))))
-        real_meancorr.append(float(np.mean(fold_corr[np.arange(len(te_idx)), true_idx])))
-
-        # ── Real: global identification ──────────────────────────────────────
-        fold_corr_global = np.zeros((len(te_idx), n_global_candidates))
-        for i in range(len(te_idx)):
-            fold_corr_global[i] = pearson_corr_rows(X_te_z[i], X_pred_global)
-
-        true_idx_global = np.array([global_word_to_idx[w] for w in words_te])
-        order_global = np.argsort(fold_corr_global, axis=1)[:, ::-1]
-        ranks_global = np.array([
-            np.where(order_global[i] == true_idx_global[i])[0][0] for i in range(len(te_idx))
-        ])
-        global_real_accs.append(np.mean(ranks_global == 0))
-        global_real5_accs.append(np.mean(ranks_global < min(5, n_global_candidates)))
-        global_real_meancorr.append(
-            np.mean(fold_corr_global[np.arange(len(te_idx)), true_idx_global])
+        # ── 2. Clean NaNs (channel intersection, trials independent) ─────────────
+        X_perc, X_prod, keep_channels, keep_trials_perc, keep_trials_prod = clean_cross(
+            X_perc, X_prod, BAD_CHAN_THRESH, BAD_TRIAL_THRESH
         )
+        y_perc, words_perc = y_perc[keep_trials_perc], words_perc[keep_trials_perc]
+        y_prod, words_prod = y_prod[keep_trials_prod], words_prod[keep_trials_prod]
+        keep_chan_names = ch_names[keep_channels]
 
-        # ── Shuffled: fold-local + global, using the fixed shuffled predictions ──
-        fold_shuff_corr = np.zeros((N_SHUFFLE, len(te_idx), n_candidates))
-        fold_shuff_corr_global = np.zeros((N_SHUFFLE, len(te_idx), n_global_candidates))
+        X_perc = fill_nans(X_perc)
+        X_prod = fill_nans(X_prod)
+
+        if X_prod.shape[0] < N_CV_SPLITS:
+            print(f"  [SKIP] Too few production trials ({X_prod.shape[0]}) for {N_CV_SPLITS}-fold scoring.")
+            continue
+        if X_perc.shape[0] < ALPHA_CV_FOLDS * 2:
+            print(f"  [SKIP] Too few perception trials ({X_perc.shape[0]}) to fit reliably.")
+            continue
+
+        print(f"  Clean perception (HG/Embed): {X_perc.shape} / {y_perc.shape}")
+        print(f"  Clean production (HG/Embed): {X_prod.shape} / {y_prod.shape}")
+
+        # ── 3. Fit ONE encoding model on all perception data ──────────────────────
+        X_perc_flat = X_perc.reshape(X_perc.shape[0], -1)
+        X_prod_flat = X_prod.reshape(X_prod.shape[0], -1)
+
+        scaler_X = StandardScaler()
+        X_perc_z = scaler_X.fit_transform(X_perc_flat)
+        X_prod_z = scaler_X.transform(X_prod_flat)
+
+        scaler_E = StandardScaler()
+        E_perc_z = scaler_E.fit_transform(y_perc)
+
+        # Global candidate vocabulary = unique words in the PRODUCTION pool.
+        global_candidate_words = np.unique(words_prod)
+        global_candidate_embed = np.stack([model[w] for w in global_candidate_words])
+        global_word_to_idx = {w: i for i, w in enumerate(global_candidate_words)}
+        n_global_candidates = len(global_candidate_words)
+        E_global_z = scaler_E.transform(global_candidate_embed)
+
+        ridge = RidgeCV(alphas=ALPHAS, cv=ALPHA_CV_FOLDS)
+        ridge.fit(E_perc_z, X_perc_z)
+        best_alpha = ridge.alpha_
+        print(f"  Fit on {X_perc.shape[0]} perception trials, alpha={best_alpha:.4g}")
+        if SAVE_ENCODING_WEIGHTS:
+            np.save(os.path.join(save_dir, "Ws.npy"), ridge.coef_)
+
+        # Predicted HG pattern for every global (production-vocab) candidate,
+        # from the real perception-fit model - computed ONCE.
+        X_pred_global = ridge.predict(E_global_z)  # (n_global_candidates, n_flat_features)
+
+        # ── 4. Shuffled-null encoding models: fit ONCE each on perception (shuffled
+        # embedding<->HG correspondence), predict global-candidate patterns ONCE
+        # each. Folds below only index into these fixed predictions.
+        X_pred_global_shuff = np.zeros((N_SHUFFLE, n_global_candidates, X_prod_z.shape[1]))
         for s in range(N_SHUFFLE):
+            perm = np.random.permutation(len(E_perc_z))
+            shuff_ridge = Ridge(alpha=best_alpha)
+            shuff_ridge.fit(E_perc_z[perm], X_perc_z)
+            X_pred_global_shuff[s] = shuff_ridge.predict(E_global_z)
+
+        # ── 5. KFold on PRODUCTION only, purely to chunk scoring into folds ───────
+        cv = KFold(n_splits=N_CV_SPLITS, shuffle=True, random_state=42)
+        try:
+            splits = list(cv.split(X_prod))
+        except ValueError as e:
+            print(f"  [SKIP] Could not build {N_CV_SPLITS}-fold production splits: {e}")
+            continue
+
+        te_idxs = []
+        y_te_word = []
+        candidate_words_per_fold = []
+        n_candidates_per_fold = []
+        real_corr_mats = []
+        shuff_corr_mats = []
+        global_shuff_corr_mats = []
+        real_accs, real5_accs, real_meancorr = [], [], []
+        shuff_accs, shuff5_accs, shuff_meancorr = [], [], []
+        global_real_accs, global_real5_accs, global_real_meancorr = [], [], []
+        global_shuff_accs, global_shuff5_accs, global_shuff_meancorr = [], [], []
+
+        for fold_i, (_, te_idx) in enumerate(splits):
+            te_idxs.append(te_idx)
+            words_te = words_prod[te_idx]
+            y_te_word.append(words_te)
+            X_te_z = X_prod_z[te_idx]
+
+            # Fold-local candidate set: unique words in THIS fold's test trials,
+            # indexed into the fixed global candidate arrays (no re-prediction).
+            candidate_words = np.unique(words_te)
+            cand_idx_global = np.array([global_word_to_idx[w] for w in candidate_words])
+            word_to_idx = {w: i for i, w in enumerate(candidate_words)}
+            n_candidates = len(candidate_words)
+            candidate_words_per_fold.append(candidate_words)
+            n_candidates_per_fold.append(n_candidates)
+
+            X_pred_cand = X_pred_global[cand_idx_global]                      # real, fold-local
+            X_pred_cand_shuff = X_pred_global_shuff[:, cand_idx_global, :]    # shuff, fold-local
+
+            # ── Real: fold-local identification ──────────────────────────────────
+            fold_corr = np.zeros((len(te_idx), n_candidates))
             for i in range(len(te_idx)):
-                fold_shuff_corr[s, i] = pearson_corr_rows(X_te_z[i], X_pred_cand_shuff[s])
-                fold_shuff_corr_global[s, i] = pearson_corr_rows(X_te_z[i], X_pred_global_shuff[s])
-        shuff_corr_mats.append(fold_shuff_corr)
-        global_shuff_corr_mats.append(fold_shuff_corr_global)
+                fold_corr[i] = pearson_corr_rows(X_te_z[i], X_pred_cand)
+            real_corr_mats.append(fold_corr)
 
-        shuff_order = np.argsort(fold_shuff_corr, axis=2)[:, :, ::-1]
-        shuff_ranks = np.array([
-            [np.where(shuff_order[s, i] == true_idx[i])[0][0] for i in range(len(te_idx))]
-            for s in range(N_SHUFFLE)
-        ])
-        shuff_accs.append(np.mean(shuff_ranks == 0, axis=1))
-        shuff5_accs.append(np.mean(shuff_ranks < min(5, n_candidates), axis=1))
-        shuff_meancorr.append(
-            np.mean(fold_shuff_corr[:, np.arange(len(te_idx)), true_idx], axis=1)
+            true_idx = np.array([word_to_idx[w] for w in words_te])
+            order = np.argsort(fold_corr, axis=1)[:, ::-1]
+            ranks = np.array([np.where(order[i] == true_idx[i])[0][0] for i in range(len(te_idx))])
+            real_accs.append(float(np.mean(ranks == 0)))
+            real5_accs.append(float(np.mean(ranks < min(5, n_candidates))))
+            real_meancorr.append(float(np.mean(fold_corr[np.arange(len(te_idx)), true_idx])))
+
+            # ── Real: global identification ──────────────────────────────────────
+            fold_corr_global = np.zeros((len(te_idx), n_global_candidates))
+            for i in range(len(te_idx)):
+                fold_corr_global[i] = pearson_corr_rows(X_te_z[i], X_pred_global)
+
+            true_idx_global = np.array([global_word_to_idx[w] for w in words_te])
+            order_global = np.argsort(fold_corr_global, axis=1)[:, ::-1]
+            ranks_global = np.array([
+                np.where(order_global[i] == true_idx_global[i])[0][0] for i in range(len(te_idx))
+            ])
+            global_real_accs.append(np.mean(ranks_global == 0))
+            global_real5_accs.append(np.mean(ranks_global < min(5, n_global_candidates)))
+            global_real_meancorr.append(
+                np.mean(fold_corr_global[np.arange(len(te_idx)), true_idx_global])
+            )
+
+            # ── Shuffled: fold-local + global, using the fixed shuffled predictions ──
+            fold_shuff_corr = np.zeros((N_SHUFFLE, len(te_idx), n_candidates))
+            fold_shuff_corr_global = np.zeros((N_SHUFFLE, len(te_idx), n_global_candidates))
+            for s in range(N_SHUFFLE):
+                for i in range(len(te_idx)):
+                    fold_shuff_corr[s, i] = pearson_corr_rows(X_te_z[i], X_pred_cand_shuff[s])
+                    fold_shuff_corr_global[s, i] = pearson_corr_rows(X_te_z[i], X_pred_global_shuff[s])
+            shuff_corr_mats.append(fold_shuff_corr)
+            global_shuff_corr_mats.append(fold_shuff_corr_global)
+
+            shuff_order = np.argsort(fold_shuff_corr, axis=2)[:, :, ::-1]
+            shuff_ranks = np.array([
+                [np.where(shuff_order[s, i] == true_idx[i])[0][0] for i in range(len(te_idx))]
+                for s in range(N_SHUFFLE)
+            ])
+            shuff_accs.append(np.mean(shuff_ranks == 0, axis=1))
+            shuff5_accs.append(np.mean(shuff_ranks < min(5, n_candidates), axis=1))
+            shuff_meancorr.append(
+                np.mean(fold_shuff_corr[:, np.arange(len(te_idx)), true_idx], axis=1)
+            )
+
+            global_shuff_order = np.argsort(fold_shuff_corr_global, axis=2)[:, :, ::-1]
+            global_shuff_ranks = np.array([
+                [np.where(global_shuff_order[s, i] == true_idx_global[i])[0][0] for i in range(len(te_idx))]
+                for s in range(N_SHUFFLE)
+            ])
+            global_shuff_accs.append(np.mean(global_shuff_ranks == 0, axis=1))
+            global_shuff5_accs.append(np.mean(global_shuff_ranks < min(5, n_global_candidates), axis=1))
+            global_shuff_meancorr.append(
+                np.mean(fold_shuff_corr_global[:, np.arange(len(te_idx)), true_idx_global], axis=1)
+            )
+
+            print(f"  Fold {fold_i+1}/{N_CV_SPLITS}: n_test={len(te_idx)}, n_candidates={n_candidates}")
+
+        # ── 6. Summary across folds ────────────────────────────────────────────────
+        shuff_accs_arr = np.stack(shuff_accs)
+        shuff5_accs_arr = np.stack(shuff5_accs)
+        shuff_meancorr_arr = np.stack(shuff_meancorr)
+        global_shuff_accs_arr = np.stack(global_shuff_accs)
+        global_shuff5_accs_arr = np.stack(global_shuff5_accs)
+        global_shuff_meancorr_arr = np.stack(global_shuff_meancorr)
+
+        print("\nFold candidates")
+        print(f"Top-1 : {np.mean(real_accs):.4f}  (shuffled: {np.mean(shuff_accs_arr):.4f})")
+        print(f"Top-5 : {np.mean(real5_accs):.4f}  (shuffled: {np.mean(shuff5_accs_arr):.4f})")
+
+        print("\nAll candidates")
+        print(f"Top-1 : {np.mean(global_real_accs):.4f}  (shuffled: {np.mean(global_shuff_accs_arr):.4f})")
+        print(f"Top-5 : {np.mean(global_real5_accs):.4f}  (shuffled: {np.mean(global_shuff5_accs_arr):.4f})")
+
+        # ── 7. Save ────────────────────────────────────────────────────────────────
+        np.save(os.path.join(save_dir, "X_perc.npy"), X_perc)
+        np.save(os.path.join(save_dir, "y_perc.npy"), y_perc)
+        np.save(os.path.join(save_dir, "word_list_perc.npy"), words_perc)
+        np.save(os.path.join(save_dir, "X_prod.npy"), X_prod)
+        np.save(os.path.join(save_dir, "y_prod.npy"), y_prod)
+        np.save(os.path.join(save_dir, "word_list_prod.npy"), words_prod)
+
+        np.save(os.path.join(save_dir, "best_alpha.npy"), np.array(best_alpha))
+        np.save(os.path.join(save_dir, "keep_channels.npy"), keep_channels)
+        np.save(os.path.join(save_dir, "sig_chans.npy"), sig_chans)
+        np.save(os.path.join(save_dir, "keep_trials_perc.npy"), keep_trials_perc)
+        np.save(os.path.join(save_dir, "keep_trials_prod.npy"), keep_trials_prod)
+        np.save(os.path.join(save_dir, "keep_chan_names.npy"), keep_chan_names)
+        np.save(os.path.join(save_dir, "te_idx.npy"), to_object_array(te_idxs))
+        np.save(os.path.join(save_dir, "y_te_word.npy"), to_object_array(y_te_word))
+
+        np.save(os.path.join(save_dir, "candidate_words_per_fold.npy"), to_object_array(candidate_words_per_fold))
+        np.save(os.path.join(save_dir, "n_candidates_per_fold.npy"), np.array(n_candidates_per_fold))
+        np.save(os.path.join(save_dir, "global_candidate_words.npy"), global_candidate_words)
+
+        np.save(os.path.join(save_dir, "real_corr_mats.npy"), to_object_array(real_corr_mats))
+        np.save(os.path.join(save_dir, "shuff_corr_mats.npy"), to_object_array(shuff_corr_mats))
+        np.save(os.path.join(save_dir, "global_shuff_corr_mats.npy"), to_object_array(global_shuff_corr_mats))
+
+        np.save(os.path.join(save_dir, "real_meancorr.npy"), np.array(real_meancorr))
+        np.save(os.path.join(save_dir, "real_accs.npy"), np.array(real_accs))
+        np.save(os.path.join(save_dir, "real5_accs.npy"), np.array(real5_accs))
+
+        np.save(os.path.join(save_dir, "shuff_meancorr.npy"), shuff_meancorr_arr)
+        np.save(os.path.join(save_dir, "shuff_accs.npy"), shuff_accs_arr)
+        np.save(os.path.join(save_dir, "shuff5_accs.npy"), shuff5_accs_arr)
+        np.save(os.path.join(save_dir, "shuff_meancorr_mean.npy"), shuff_meancorr_arr.mean(axis=1))
+        np.save(os.path.join(save_dir, "shuff_accs_mean.npy"), shuff_accs_arr.mean(axis=1))
+        np.save(os.path.join(save_dir, "shuff5_accs_mean.npy"), shuff5_accs_arr.mean(axis=1))
+
+        np.save(os.path.join(save_dir, "global_real_meancorr.npy"), np.array(global_real_meancorr))
+        np.save(os.path.join(save_dir, "global_real_accs.npy"), np.array(global_real_accs))
+        np.save(os.path.join(save_dir, "global_real5_accs.npy"), np.array(global_real5_accs))
+
+        np.save(os.path.join(save_dir, "global_shuff_meancorr.npy"), global_shuff_meancorr_arr)
+        np.save(os.path.join(save_dir, "global_shuff_accs.npy"), global_shuff_accs_arr)
+        np.save(os.path.join(save_dir, "global_shuff5_accs.npy"), global_shuff5_accs_arr)
+        np.save(os.path.join(save_dir, "global_shuff_meancorr_mean.npy"), global_shuff_meancorr_arr.mean(axis=1))
+        np.save(os.path.join(save_dir, "global_shuff_accs_mean.npy"), global_shuff_accs_arr.mean(axis=1))
+        np.save(os.path.join(save_dir, "global_shuff5_accs_mean.npy"), global_shuff5_accs_arr.mean(axis=1))
+
+        with open(os.path.join(save_dir, "metrics.txt"), "w") as f:
+            f.write(f"Subject: {sub}\n")
+            f.write(f"Perception pool: {PERCEPTION_CONDS}\n")
+            f.write(f"Production pool: {PRODUCTION_CONDS}\n")
+            f.write(f"X_perc shape: {X_perc.shape}\n")
+            f.write(f"X_prod shape: {X_prod.shape}\n")
+            f.write(f"Mean n_candidates/fold: {np.mean(n_candidates_per_fold):.2f}\n")
+            f.write(f"Per-fold n_candidates: {n_candidates_per_fold}\n")
+            f.write(f"Kept channels: {keep_chan_names.tolist()}\n")
+            f.write(f"Alpha (fit on all perception): {best_alpha:.6g}\n\n")
+
+            f.write("\n===== Fold candidates =====\n")
+            f.write(f"Mean real top-1 acc:  {np.mean(real_accs):.6f}\n")
+            f.write(f"Mean real top-5 acc:  {np.mean(real5_accs):.6f}\n")
+            f.write(f"Mean shuff top-1 acc (over folds & shuffles): {np.mean(shuff_accs_arr):.6f}\n")
+            f.write(f"Mean shuff top-5 acc (over folds & shuffles): {np.mean(shuff5_accs_arr):.6f}\n")
+            f.write(f"Chance top-1: {np.mean(1.0/np.array(n_candidates_per_fold)):.6f}\n")
+            f.write(f"Chance top-5: {np.mean(np.minimum(1.0, 5.0/np.array(n_candidates_per_fold))):.6f}\n")
+
+            f.write("\n===== Global candidates =====\n")
+            f.write(f"Number of global candidates: {n_global_candidates}\n")
+            f.write(f"Mean real top-1 acc:  {np.mean(global_real_accs):.6f}\n")
+            f.write(f"Mean real top-5 acc:  {np.mean(global_real5_accs):.6f}\n")
+            f.write(f"Mean shuff top-1 acc (over folds & shuffles): {np.mean(global_shuff_accs_arr):.6f}\n")
+            f.write(f"Mean shuff top-5 acc (over folds & shuffles): {np.mean(global_shuff5_accs_arr):.6f}\n")
+            f.write(f"Chance top-1: {1.0/n_global_candidates:.6f}\n")
+            f.write(f"Chance top-5: {min(5.0/n_global_candidates, 1.0):.6f}\n")
+
+        print(f"  Saved to {save_dir}")
+
+    print("\n\nAll subjects complete.")
+
+
+def fold_percep_all_produc(all_subs):
+    # ──────────────────────────────────────────────────────────────────────────────
+    # Per-subject loop
+    # ──────────────────────────────────────────────────────────────────────────────
+    for sub in all_subs:
+        print(f"\n{'='*60}")
+        print(f"  Subject: {sub}")
+        print(f"{'='*60}")
+
+        save_dir = os.path.join(SAVE_ROOT, f"sub-{sub}")
+        os.makedirs(save_dir, exist_ok=True)
+
+        # ── 1. Load + align perception / production pools ────────────────────────
+        (X_perc, y_perc, words_perc), (X_prod, y_prod, words_prod), ch_names, sig_chans = \
+            load_data_cross(sub, model, SIG_WINDOW, DATA_WINDOW)
+
+        # ── 2. Clean NaNs (channel intersection, trials independent) ─────────────
+        X_perc, X_prod, keep_channels, keep_trials_perc, keep_trials_prod = clean_cross(
+            X_perc, X_prod, BAD_CHAN_THRESH, BAD_TRIAL_THRESH
         )
+        y_perc, words_perc = y_perc[keep_trials_perc], words_perc[keep_trials_perc]
+        y_prod, words_prod = y_prod[keep_trials_prod], words_prod[keep_trials_prod]
+        keep_chan_names = ch_names[keep_channels]
 
-        global_shuff_order = np.argsort(fold_shuff_corr_global, axis=2)[:, :, ::-1]
-        global_shuff_ranks = np.array([
-            [np.where(global_shuff_order[s, i] == true_idx_global[i])[0][0] for i in range(len(te_idx))]
-            for s in range(N_SHUFFLE)
-        ])
-        global_shuff_accs.append(np.mean(global_shuff_ranks == 0, axis=1))
-        global_shuff5_accs.append(np.mean(global_shuff_ranks < min(5, n_global_candidates), axis=1))
-        global_shuff_meancorr.append(
-            np.mean(fold_shuff_corr_global[:, np.arange(len(te_idx)), true_idx_global], axis=1)
-        )
+        X_perc = fill_nans(X_perc)
+        X_prod = fill_nans(X_prod)
 
-        print(f"  Fold {fold_i+1}/{N_CV_SPLITS}: n_test={len(te_idx)}, n_candidates={n_candidates}")
+        # if X_prod.shape[0] < N_CV_SPLITS:
+        #     print(f"  [SKIP] Too few production trials ({X_prod.shape[0]}) for {N_CV_SPLITS}-fold scoring.")
+        #     continue
+        # if X_perc.shape[0] < ALPHA_CV_FOLDS * 2:
+        #     print(f"  [SKIP] Too few perception trials ({X_perc.shape[0]}) to fit reliably.")
+        #     continue
 
-    # ── 6. Summary across folds ────────────────────────────────────────────────
-    shuff_accs_arr = np.stack(shuff_accs)
-    shuff5_accs_arr = np.stack(shuff5_accs)
-    shuff_meancorr_arr = np.stack(shuff_meancorr)
-    global_shuff_accs_arr = np.stack(global_shuff_accs)
-    global_shuff5_accs_arr = np.stack(global_shuff5_accs)
-    global_shuff_meancorr_arr = np.stack(global_shuff_meancorr)
+        print(f"  Clean perception (HG/Embed): {X_perc.shape} / {y_perc.shape}")
+        print(f"  Clean production (HG/Embed): {X_prod.shape} / {y_prod.shape}")
 
-    print("\nFold candidates")
-    print(f"Top-1 : {np.mean(real_accs):.4f}  (shuffled: {np.mean(shuff_accs_arr):.4f})")
-    print(f"Top-5 : {np.mean(real5_accs):.4f}  (shuffled: {np.mean(shuff5_accs_arr):.4f})")
 
-    print("\nAll candidates")
-    print(f"Top-1 : {np.mean(global_real_accs):.4f}  (shuffled: {np.mean(global_shuff_accs_arr):.4f})")
-    print(f"Top-5 : {np.mean(global_real5_accs):.4f}  (shuffled: {np.mean(global_shuff5_accs_arr):.4f})")
+        cv = KFold(n_splits=N_CV_SPLITS, shuffle=True, random_state=42)
+        real_accs = []
+        real5_accs = []
+        real_meancorr = []
 
-    # ── 7. Save ────────────────────────────────────────────────────────────────
-    np.save(os.path.join(save_dir, "X_perc.npy"), X_perc)
-    np.save(os.path.join(save_dir, "y_perc.npy"), y_perc)
-    np.save(os.path.join(save_dir, "word_list_perc.npy"), words_perc)
-    np.save(os.path.join(save_dir, "X_prod.npy"), X_prod)
-    np.save(os.path.join(save_dir, "y_prod.npy"), y_prod)
-    np.save(os.path.join(save_dir, "word_list_prod.npy"), words_prod)
+        shuff_accs = []
+        shuff5_accs = []
+        shuff_meancorr = []
 
-    np.save(os.path.join(save_dir, "best_alpha.npy"), np.array(best_alpha))
-    np.save(os.path.join(save_dir, "keep_channels.npy"), keep_channels)
-    np.save(os.path.join(save_dir, "sig_chans.npy"), sig_chans)
-    np.save(os.path.join(save_dir, "keep_trials_perc.npy"), keep_trials_perc)
-    np.save(os.path.join(save_dir, "keep_trials_prod.npy"), keep_trials_prod)
-    np.save(os.path.join(save_dir, "keep_chan_names.npy"), keep_chan_names)
-    np.save(os.path.join(save_dir, "te_idx.npy"), to_object_array(te_idxs))
-    np.save(os.path.join(save_dir, "y_te_word.npy"), to_object_array(y_te_word))
+        X_prod_flat = X_prod.reshape(X_prod.shape[0], -1)
 
-    np.save(os.path.join(save_dir, "candidate_words_per_fold.npy"), to_object_array(candidate_words_per_fold))
-    np.save(os.path.join(save_dir, "n_candidates_per_fold.npy"), np.array(n_candidates_per_fold))
-    np.save(os.path.join(save_dir, "global_candidate_words.npy"), global_candidate_words)
+        global_candidate_words = np.unique(words_prod)
+        global_candidate_embed = np.stack([model[w] for w in global_candidate_words])
+        global_word_to_idx = {
+            w: i
+            for i, w in enumerate(global_candidate_words)
+        }
+        n_global_candidates = len(global_candidate_words)
 
-    np.save(os.path.join(save_dir, "real_corr_mats.npy"), to_object_array(real_corr_mats))
-    np.save(os.path.join(save_dir, "shuff_corr_mats.npy"), to_object_array(shuff_corr_mats))
-    np.save(os.path.join(save_dir, "global_shuff_corr_mats.npy"), to_object_array(global_shuff_corr_mats))
+        for split_i, (train_idx, _) in enumerate(cv.split(X_perc)):
 
-    np.save(os.path.join(save_dir, "real_meancorr.npy"), np.array(real_meancorr))
-    np.save(os.path.join(save_dir, "real_accs.npy"), np.array(real_accs))
-    np.save(os.path.join(save_dir, "real5_accs.npy"), np.array(real5_accs))
+            print(f"Split {split_i+1}")
 
-    np.save(os.path.join(save_dir, "shuff_meancorr.npy"), shuff_meancorr_arr)
-    np.save(os.path.join(save_dir, "shuff_accs.npy"), shuff_accs_arr)
-    np.save(os.path.join(save_dir, "shuff5_accs.npy"), shuff5_accs_arr)
-    np.save(os.path.join(save_dir, "shuff_meancorr_mean.npy"), shuff_meancorr_arr.mean(axis=1))
-    np.save(os.path.join(save_dir, "shuff_accs_mean.npy"), shuff_accs_arr.mean(axis=1))
-    np.save(os.path.join(save_dir, "shuff5_accs_mean.npy"), shuff5_accs_arr.mean(axis=1))
+            X_train = X_perc[train_idx]
+            E_train = y_perc[train_idx]
 
-    np.save(os.path.join(save_dir, "global_real_meancorr.npy"), np.array(global_real_meancorr))
-    np.save(os.path.join(save_dir, "global_real_accs.npy"), np.array(global_real_accs))
-    np.save(os.path.join(save_dir, "global_real5_accs.npy"), np.array(global_real5_accs))
+            X_train_flat = X_train.reshape(len(train_idx), -1)
 
-    np.save(os.path.join(save_dir, "global_shuff_meancorr.npy"), global_shuff_meancorr_arr)
-    np.save(os.path.join(save_dir, "global_shuff_accs.npy"), global_shuff_accs_arr)
-    np.save(os.path.join(save_dir, "global_shuff5_accs.npy"), global_shuff5_accs_arr)
-    np.save(os.path.join(save_dir, "global_shuff_meancorr_mean.npy"), global_shuff_meancorr_arr.mean(axis=1))
-    np.save(os.path.join(save_dir, "global_shuff_accs_mean.npy"), global_shuff_accs_arr.mean(axis=1))
-    np.save(os.path.join(save_dir, "global_shuff5_accs_mean.npy"), global_shuff5_accs_arr.mean(axis=1))
+            scaler_X = StandardScaler()
+            X_train_z = scaler_X.fit_transform(X_train_flat)
+            X_prod_z = scaler_X.transform(X_prod_flat)
 
-    with open(os.path.join(save_dir, "metrics.txt"), "w") as f:
-        f.write(f"Subject: {sub}\n")
-        f.write(f"Perception pool: {PERCEPTION_CONDS}\n")
-        f.write(f"Production pool: {PRODUCTION_CONDS}\n")
-        f.write(f"X_perc shape: {X_perc.shape}\n")
-        f.write(f"X_prod shape: {X_prod.shape}\n")
-        f.write(f"Mean n_candidates/fold: {np.mean(n_candidates_per_fold):.2f}\n")
-        f.write(f"Per-fold n_candidates: {n_candidates_per_fold}\n")
-        f.write(f"Kept channels: {keep_chan_names.tolist()}\n")
-        f.write(f"Alpha (fit on all perception): {best_alpha:.6g}\n\n")
+            scaler_E = StandardScaler()
+            E_train_z = scaler_E.fit_transform(E_train)
 
-        f.write("\n===== Fold candidates =====\n")
-        f.write(f"Mean real top-1 acc:  {np.mean(real_accs):.6f}\n")
-        f.write(f"Mean real top-5 acc:  {np.mean(real5_accs):.6f}\n")
-        f.write(f"Mean shuff top-1 acc (over folds & shuffles): {np.mean(shuff_accs_arr):.6f}\n")
-        f.write(f"Mean shuff top-5 acc (over folds & shuffles): {np.mean(shuff5_accs_arr):.6f}\n")
-        f.write(f"Chance top-1: {np.mean(1.0/np.array(n_candidates_per_fold)):.6f}\n")
-        f.write(f"Chance top-5: {np.mean(np.minimum(1.0, 5.0/np.array(n_candidates_per_fold))):.6f}\n")
+            E_global_z = scaler_E.transform(global_candidate_embed)
 
-        f.write("\n===== Global candidates =====\n")
-        f.write(f"Number of global candidates: {n_global_candidates}\n")
-        f.write(f"Mean real top-1 acc:  {np.mean(global_real_accs):.6f}\n")
-        f.write(f"Mean real top-5 acc:  {np.mean(global_real5_accs):.6f}\n")
-        f.write(f"Mean shuff top-1 acc (over folds & shuffles): {np.mean(global_shuff_accs_arr):.6f}\n")
-        f.write(f"Mean shuff top-5 acc (over folds & shuffles): {np.mean(global_shuff5_accs_arr):.6f}\n")
-        f.write(f"Chance top-1: {1.0/n_global_candidates:.6f}\n")
-        f.write(f"Chance top-5: {min(5.0/n_global_candidates, 1.0):.6f}\n")
+            ridge = RidgeCV(
+                alphas=ALPHAS,
+                cv=ALPHA_CV_FOLDS,
+            )
 
-    print(f"  Saved to {save_dir}")
+            ridge.fit(E_train_z, X_train_z)
+            best_alpha = ridge.alpha_
 
-print("\n\nAll subjects complete.")
+            X_pred_global = ridge.predict(E_global_z)
+
+            corr = np.zeros(
+                (
+                    len(words_prod),
+                    len(global_candidate_words),
+                )
+            )
+
+            for i in range(len(words_prod)):
+                corr[i] = pearson_corr_rows(
+                    X_prod_z[i],
+                    X_pred_global,
+                )
+
+            true_idx = np.array([
+                global_word_to_idx[w]
+                for w in words_prod
+            ])
+
+            order = np.argsort(corr, axis=1)[:, ::-1]
+
+            ranks = np.array([
+                np.where(order[i] == true_idx[i])[0][0]
+                for i in range(len(words_prod))
+            ])
+
+            real_accs.append(np.mean(ranks == 0))
+            real5_accs.append(np.mean(ranks < 5))
+            real_meancorr.append(
+                np.mean(
+                    corr[
+                        np.arange(len(words_prod)),
+                        true_idx,
+                    ]
+                )
+            )
+
+            shuff_corrs = np.zeros(
+                (
+                    N_SHUFFLE,
+                    len(words_prod),
+                    n_global_candidates,
+                )
+            )
+
+            for s in range(N_SHUFFLE):
+
+                perm = np.random.permutation(len(E_train_z))
+
+                shuff_ridge = Ridge(alpha=best_alpha)
+
+                shuff_ridge.fit(
+                    E_train_z[perm],
+                    X_train_z,
+                )
+
+                pred = shuff_ridge.predict(E_global_z) 
+
+                
+                for i in range(len(words_prod)):
+                    shuff_corrs[s, i] = pearson_corr_rows(
+                        X_prod_z[i],
+                        pred,
+                    )
+            shuff_order = np.argsort(
+                shuff_corrs,
+                axis=2,
+            )[:, :, ::-1]
+
+            shuff_ranks = np.zeros((N_SHUFFLE, len(words_prod)), dtype=int)
+
+            for s in range(N_SHUFFLE):
+                shuff_ranks[s] = [
+                    np.where(shuff_order[s, trial] == true_idx[trial])[0][0]
+                    for trial in range(len(words_prod))
+                ]
+
+            shuff_accs.append(
+                np.mean(shuff_ranks == 0, axis=1)
+            )
+
+            shuff5_accs.append(
+                np.mean(shuff_ranks < 5, axis=1)
+            )
+
+            shuff_meancorr.append(
+                np.mean(
+                    shuff_corrs[
+                        :,
+                        np.arange(len(words_prod)),
+                        true_idx,
+                    ],
+                    axis=1,
+                )
+            )
+        real_accs = np.array(real_accs)
+        real5_accs = np.array(real5_accs)
+        real_meancorr = np.array(real_meancorr)
+
+        shuff_accs = np.stack(shuff_accs)
+        shuff5_accs = np.stack(shuff5_accs)
+        shuff_meancorr = np.stack(shuff_meancorr)
+        print(f"Real Top1: {real_accs.mean():.3f}")
+        print(f"Null Top1: {shuff_accs.mean():.3f}")
+
+         # ── 7. Save ────────────────────────────────────────────────────────────────
+        np.save(os.path.join(save_dir, "X_perc.npy"), X_perc)
+        np.save(os.path.join(save_dir, "y_perc.npy"), y_perc)
+        np.save(os.path.join(save_dir, "word_list_perc.npy"), words_perc)
+        np.save(os.path.join(save_dir, "X_prod.npy"), X_prod)
+        np.save(os.path.join(save_dir, "y_prod.npy"), y_prod)
+        np.save(os.path.join(save_dir, "word_list_prod.npy"), words_prod)
+
+        np.save(os.path.join(save_dir, "best_alpha.npy"), np.array(best_alpha))
+        np.save(os.path.join(save_dir, "keep_channels.npy"), keep_channels)
+        np.save(os.path.join(save_dir, "sig_chans.npy"), sig_chans)
+        np.save(os.path.join(save_dir, "keep_trials_perc.npy"), keep_trials_perc)
+        np.save(os.path.join(save_dir, "keep_trials_prod.npy"), keep_trials_prod)
+        np.save(os.path.join(save_dir, "keep_chan_names.npy"), keep_chan_names)
+        # np.save(os.path.join(save_dir, "te_idx.npy"), to_object_array(te_idxs))
+        # np.save(os.path.join(save_dir, "y_te_word.npy"), to_object_array(y_te_word))
+
+        # np.save(os.path.join(save_dir, "candidate_words_per_fold.npy"), to_object_array(candidate_words_per_fold))
+        # np.save(os.path.join(save_dir, "n_candidates_per_fold.npy"), np.array(n_candidates_per_fold))
+        np.save(os.path.join(save_dir, "global_candidate_words.npy"), global_candidate_words)
+
+        np.save(os.path.join(save_dir, "real_meancorr.npy"), np.array(real_meancorr))
+        np.save(os.path.join(save_dir, "real_accs.npy"), np.array(real_accs))
+        np.save(os.path.join(save_dir, "real5_accs.npy"), np.array(real5_accs))
+
+        np.save(os.path.join(save_dir, "global_real_meancorr.npy"), np.array(real_meancorr))
+        np.save(os.path.join(save_dir, "global_real_accs.npy"), np.array(real_accs))
+        np.save(os.path.join(save_dir, "global_real5_accs.npy"), np.array(real5_accs))
+
+        np.save(os.path.join(save_dir, "global_shuff_accs.npy"), shuff_accs)
+        np.save(os.path.join(save_dir, "global_shuff5_accs.npy"), shuff5_accs)
+        np.save(os.path.join(save_dir, "global_shuff_meancorr_mean.npy"), shuff_meancorr.mean(axis=1))
+        np.save(os.path.join(save_dir, "global_shuff_accs_mean.npy"), shuff_accs.mean(axis=1))
+        np.save(os.path.join(save_dir, "global_shuff5_accs_mean.npy"), shuff5_accs.mean(axis=1))
+
+
+
+def main():
+    # all_percep_fold_produc(all_subs)
+    fold_percep_all_produc(all_subs)
+
+if __name__ == "__main__":
+    main()
