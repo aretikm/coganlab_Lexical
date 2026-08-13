@@ -97,7 +97,7 @@ ALPHAS = np.logspace(1, 2, 10)
 ALPHA_CV_FOLDS = 5         # inner CV folds RidgeCV uses on perception (train) data
 BAD_CHAN_THRESH = 0.5
 BAD_TRIAL_THRESH = 0.5
-SAVE_ENCODING_WEIGHTS = False  # ridge coef_ can be large (n_flat_features, embed_dim)
+SAVE_ENCODING_WEIGHTS = True  # ridge coef_ can be large (n_flat_features, embed_dim)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Helper functions
@@ -272,7 +272,7 @@ model = api.load("word2vec-google-news-300")
 all_subs = get_common_subjects(DELAY_root, NODELAY_root)
 print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
-# all_subs = ['D0092']
+all_subs = ['D0086']
 
 def all_percep_fold_produc(all_subs):
     # ──────────────────────────────────────────────────────────────────────────────
