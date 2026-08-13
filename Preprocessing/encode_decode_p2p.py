@@ -80,7 +80,7 @@ DELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepDelay")
 NODELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepNoDelay")
 
 PERCEPTION_CONDS = {"delay": "stimon", "nodelay": "passive_stimon"}
-PRODUCTION_CONDS = {"delay": "repeat_resp", "nodelay": "repeat_resp"}
+PRODUCTION_CONDS = {"delay": "repeat_resp"}
 
 STAT_TYPE = "zscore"
 SIG_WINDOW = (0.0, 1.0)
@@ -209,7 +209,9 @@ def load_data_cross(sub, model, sig_window, data_window):
     print("  Perception pool:")
     X_perc, words_perc, ch_perc, sig_perc = load_pool(sub, PERCEPTION_CONDS, sig_window, data_window)
     print("  Production pool:")
-    X_prod, words_prod, ch_prod, sig_prod = load_pool(sub, PRODUCTION_CONDS, sig_window, data_window)
+    # X_prod, words_prod, ch_prod, sig_prod = load_pool(sub, PRODUCTION_CONDS, sig_window, data_window)
+    X_prod, words_prod, ch_prod, sig_prod = load_pool(sub, PRODUCTION_CONDS, (-1,0), (-1,0))
+
 
     X_perc, X_prod, ch_names, sig_perc, sig_prod = align_channels(
         X_perc, ch_perc, X_prod, ch_prod, sig_perc, sig_prod
@@ -270,7 +272,7 @@ model = api.load("word2vec-google-news-300")
 all_subs = get_common_subjects(DELAY_root, NODELAY_root)
 print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
-# all_subs = ['D0071']
+# all_subs = ['D0092']
 
 def all_percep_fold_produc(all_subs):
     # ──────────────────────────────────────────────────────────────────────────────

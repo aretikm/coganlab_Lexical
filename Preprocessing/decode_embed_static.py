@@ -89,14 +89,14 @@ from aligner_utils import load_task, align_channels
 LAB_root = config.LAB_root
 DELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepDelay")
 NODELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepNoDelay")
-COND_DELAY = "stimon"
-COND_NODELAY = "passive_stimon"
+COND_DELAY = "repeat_resp"
+COND_NODELAY = "repeat_resp"
 STAT_TYPE = "zscore"
-SIG_WINDOW = (0.0, 1)  # seconds; a channel is "significant" if flagged anywhere in this window
-DATA_WINDOW = (0.0, 1) # seconds; crop X to this window (independent of sig_window)
+SIG_WINDOW = (-1, 0)  # seconds; a channel is "significant" if flagged anywhere in this window
+DATA_WINDOW = (-1, 0) # seconds; crop X to this window (independent of sig_window)
 USE_SIG_CHANS_ONLY = True
 USE_SCORER = 'cosine'  # 'cosine' or 'r2'
-MODE = 'both'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
+MODE = 'delay'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
 # PCA_EMBED_DIM = 50  # int for fixed n_components, or float in (0,1) for variance-explained
 
 if MODE == 'both':
@@ -108,6 +108,8 @@ elif MODE == 'nodelay':
 
 if COND_DELAY == 'stimon' and COND_NODELAY == 'stimon':
     version += '_allstimon'
+if 'resp' in COND_DELAY or 'resp' in COND_NODELAY:
+    version += '_prod_pre'
 else:
     version += f"_delay-{COND_DELAY}_nodelay-{COND_NODELAY}"
 
@@ -216,78 +218,6 @@ def get_common_subjects(delay_root, nodelay_root):
           f"{len(common)} common.")
     return common
 
-
-# def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
-#     """Load and align Delay / NoDelay data for a single subject.
-    
-#     allows to run single task or multiple tasks (Delay and NoDelay) for a single subject. Returns X, y, words, channels, and significant channel mask.
-#     """
-#     if mode == "delay":
-#         X_delay, words_delay, ch_delay, sig_delay = load_task(
-#             DELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
-#         )
-#         sig_chans = sig_delay
-#         word_arr = words_delay
-#         if USE_SIG_CHANS_ONLY:
-#             X_delay = X_delay[:, sig_chans, :]
-#             ch_names = ch_delay[sig_chans]
-#             print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
-#         else:
-#             ch_names = ch_delay
-#             print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
-
-#         X = X_delay.copy()
-        
-#     elif mode == "nodelay":
-#         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-#             NODELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
-#         )
-#         sig_chans = sig_nodelay
-#         word_arr = words_nodelay
-#         if USE_SIG_CHANS_ONLY:
-#             X_nodelay = X_nodelay[:, sig_chans, :]
-#             ch_names = ch_nodelay[sig_chans]
-#             print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
-#         else:
-#             ch_names = ch_nodelay
-#             print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
-
-#         X = X_nodelay.copy()
-
-#     elif mode == 'both':
-#         X_delay, words_delay, ch_delay, sig_delay = load_task(
-#             DELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
-#         )
-#         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-#             NODELAY_root, sub, COND, STAT_TYPE, sig_window=SIG_WINDOW, data_window=DATA_WINDOW
-#         )
-#         X_delay, X_nodelay, ch_names, sig_delay, sig_nodelay = align_channels(
-#             X_delay, ch_delay, X_nodelay, ch_nodelay, sig_delay, sig_nodelay
-#         )
-#         sig_chans = sig_delay | sig_nodelay
-#         n_sig = np.sum(sig_chans)
-
-#         if USE_SIG_CHANS_ONLY:
-#             X_delay = X_delay[:, sig_chans, :]
-#             X_nodelay = X_nodelay[:, sig_chans, :]
-#             ch_names = ch_names[sig_chans]
-#             print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
-#         else:
-#             print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
-
-#         X = np.concatenate([X_delay, X_nodelay], axis=0)
-#         word_arr = np.concatenate([words_delay, words_nodelay])
-
-#     in_vocab = np.array([w in model for w in word_arr])
-#     if not in_vocab.all():
-#         print(f"  Dropping {np.sum(~in_vocab)} words not in embedding vocab")
-#     X = X[in_vocab]
-#     word_arr = word_arr[in_vocab]
-
-#     y = np.stack([model[w] for w in word_arr])
-
-#     print(f"  X: {X.shape}, y: {y.shape}")
-#     return X, y, word_arr, ch_names, sig_chans
     
 def load_data(mode, sub, cond_delay, cond_nodelay, stat_type, model, sig_window, data_window):
     """Load and align Delay / NoDelay data for a single subject.
