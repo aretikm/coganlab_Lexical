@@ -434,6 +434,7 @@ for sub in all_subs:
     tr_idxs, te_idxs = [], []
     y_tr_word, y_te_word = [], []
     Ws = []
+    Ws_shuff = []
     best_alphas = []
 
     candidate_words_per_fold = []  # per fold: (n_candidates_fold,) unique test-fold words
@@ -570,6 +571,9 @@ for sub in all_subs:
             perm = np.random.permutation(len(tr_idx))
             shuff_ridge = Ridge(alpha=ridge.alpha_)
             shuff_ridge.fit(E_train_z[perm], X_train_z)
+
+            if SAVE_ENCODING_WEIGHTS:
+                Ws_shuff.append(shuff_ridge.coef_)
             X_pred_cand_shuff = shuff_ridge.predict(E_cand_z)
             X_pred_global_shuff = shuff_ridge.predict(E_global_z)
             # perm = np.random.permutation(len(tr_idx))

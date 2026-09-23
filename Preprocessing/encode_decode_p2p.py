@@ -272,7 +272,8 @@ model = api.load("word2vec-google-news-300")
 all_subs = get_common_subjects(DELAY_root, NODELAY_root)
 print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
-all_subs = ['D0086']
+all_subs = ['D0029', 'D0086', 'D0057', 
+            'D0092', 'D0094', 'D0139']
 
 def all_percep_fold_produc(all_subs):
     # ──────────────────────────────────────────────────────────────────────────────
@@ -604,6 +605,9 @@ def fold_percep_all_produc(all_subs):
         }
         n_global_candidates = len(global_candidate_words)
 
+        fold_coefs = []
+        shuff_fold_coefs = []
+
         for split_i, (train_idx, _) in enumerate(cv.split(X_perc)):
 
             print(f"Split {split_i+1}")
@@ -629,6 +633,9 @@ def fold_percep_all_produc(all_subs):
 
             ridge.fit(E_train_z, X_train_z)
             best_alpha = ridge.alpha_
+
+            if SAVE_ENCODING_WEIGHTS:
+                fold_coefs.append(ridge.coef_)
 
             X_pred_global = ridge.predict(E_global_z)
 
@@ -686,6 +693,9 @@ def fold_percep_all_produc(all_subs):
                     E_train_z[perm],
                     X_train_z,
                 )
+
+                if SAVE_ENCODING_WEIGHTS:
+                    shuff_fold_coefs.append(shuff_ridge.coef_)
 
                 pred = shuff_ridge.predict(E_global_z) 
 
@@ -770,6 +780,28 @@ def fold_percep_all_produc(all_subs):
         np.save(os.path.join(save_dir, "global_shuff_meancorr_mean.npy"), shuff_meancorr.mean(axis=1))
         np.save(os.path.join(save_dir, "global_shuff_accs_mean.npy"), shuff_accs.mean(axis=1))
         np.save(os.path.join(save_dir, "global_shuff5_accs_mean.npy"), shuff5_accs.mean(axis=1))
+
+        if SAVE_ENCODING_WEIGHTS:
+            fold_coefs = np.stack(fold_coefs)                      # (n_folds, n_chan*n_time, embed_dim)
+            shuffle_fold_coefs = np.stack(shuff_fold_coefs)         # (n_folds*N_SHUFFLE, n_chan*n_time, embed_dim)
+
+            n_chans = X_perc.shape[1]
+            n_time = X_perc.shape[2]
+
+            fold_coefs_reshaped = fold_coefs.reshape(fold_coefs.shape[0], n_chans, n_time, -1)
+            chan_importance_p_fold = np.linalg.norm(fold_coefs_reshaped, axis=(2, 3))      # (n_folds, n_chan)
+            chan_importance_mean = chan_importance_p_fold.mean(axis=0)                     # (n_chan,)
+
+            # reshape shuffle coefs back to (n_folds, N_SHUFFLE, ...) instead of flat
+            shuffle_fold_coefs_reshaped = shuffle_fold_coefs.reshape(
+                fold_coefs.shape[0], N_SHUFFLE, n_chans, n_time, -1
+            )
+            chan_importance_p_shuff = np.linalg.norm(shuffle_fold_coefs_reshaped, axis=(3, 4))  # (n_folds, N_SHUFFLE, n_chan)
+            chan_importance_null = chan_importance_p_shuff.mean(axis=0)                    # (N_SHUFFLE, n_chan) <- fold-averaged, matches real stat
+
+            np.save(os.path.join(save_dir, "chan_importance_mean.npy"), chan_importance_mean)
+            np.save(os.path.join(save_dir, "chan_importance_null.npy"), chan_importance_null)
+            print(f"  Saved channel importance stats to {save_dir}")
 
 
 
