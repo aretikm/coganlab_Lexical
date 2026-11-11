@@ -160,10 +160,10 @@ NODELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepNoDelay")
 COND_DELAY = "repeat_resp"
 COND_NODELAY = "repeat_resp"
 STAT_TYPE = "zscore"
-SIG_WINDOW = (-1, 0)  # seconds; a channel is "significant" if flagged anywhere in this window
-DATA_WINDOW = (-1, 0) # seconds; crop X to this window (independent of sig_window)
+SIG_WINDOW = (-0.5, 0.5)  # seconds; a channel is "significant" if flagged anywhere in this window
+DATA_WINDOW = (-0.5, 0.5) # seconds; crop X to this window (independent of sig_window)
 USE_SIG_CHANS_ONLY = True
-MODE = 'delay'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
+MODE = 'both'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
 
 
 if MODE == 'both':
@@ -176,7 +176,7 @@ elif MODE == 'nodelay':
 if COND_DELAY == 'stimon' and COND_NODELAY == 'stimon':
     version += '_allstimon'
 if 'resp' in COND_DELAY or 'resp' in COND_NODELAY:
-    version += '_prod_pre'
+    version += '_prod'
 else:
     version += f"_delay-{COND_DELAY}_nodelay-{COND_NODELAY}"
 SAVE_ROOT = os.path.join(LAB_root, "decode_lexical", 'encode_decode', f"{version}")

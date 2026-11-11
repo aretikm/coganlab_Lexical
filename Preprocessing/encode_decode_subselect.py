@@ -109,33 +109,41 @@ from aligner_utils import load_task, align_channels
 LAB_root = config.LAB_root
 DELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepDelay")
 NODELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepNoDelay")
-COND = "stimon"
+COND_DELAY = "stimon"
+COND_NODELAY = "passive_stimon"
+
 STAT_TYPE = "zscore"
-SIG_WINDOW = (0.0, 1.0)
-DATA_WINDOW = (0.0, 1.0)
-USE_SIG_CHANS_ONLY = False
-MODE = 'both'  # 'delay', 'nodelay', or 'both'
+SIG_WINDOW = (0, 1)
+DATA_WINDOW = (0, 1)
+USE_SIG_CHANS_ONLY = True
+MODE = "both"
 
-if MODE == 'both':
-    version = 'v1'
-elif MODE == 'delay':
-    version = 'v2'
-elif MODE == 'nodelay':
-    version = 'v3'
-if COND == 'stimon':
-    version += '_allstimon'
+if MODE == "both":
+    version = "v1"
+elif MODE == "delay":
+    version = "v2"
+elif MODE == "nodelay":
+    version = "v3"
 
-SAVE_ROOT = os.path.join(LAB_root, "decode_lexical", 'encode_decode', version)
+if COND_DELAY == "stimon" and COND_NODELAY == "stimon":
+    version += "_allstimon"
+
+if "resp" in COND_DELAY or "resp" in COND_NODELAY:
+    version += "_prod_pre"
+else:
+    version += f"_delay-{COND_DELAY}_nodelay-{COND_NODELAY}"
+
+SAVE_ROOT = os.path.join(LAB_root, "decode_lexical", "encode_decode", version)
 
 BAD_CHAN_THRESH = 0.5
 BAD_TRIAL_THRESH = 0.5
 
 # ── Learning-curve-specific config ──────────────────────────────────────────
-SUB = 'D0024'
-TEST_FRAC = 0.2          # fraction of ALL trials held out as the fixed test set
+SUB = 'D0092'
+TEST_FRAC = 0.1          # fraction of ALL trials held out as the fixed test set
 TRAIN_FRACS = np.array([0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
                           # fractions of the TRAINING POOL (= 1 - TEST_FRAC of all trials)
-N_REPEATS = 20            # independent random subsamples per training size
+N_REPEATS = 50            # independent random subsamples per training size
 MIN_TRAIN_SIZE = 10       # skip sizes smaller than this (RidgeCV inner-CV needs enough samples)
 ALPHAS = np.logspace(1, 2, 10)
 ALPHA_CV_FOLDS = 5
@@ -215,51 +223,83 @@ def get_subs(which_root):
             out.add(d)
     return out
 
+def load_data(mode, sub, cond_delay, cond_nodelay, stat_type, model, sig_window, data_window):
 
-def load_data(mode, sub, cond, stat_type, model, sig_window, data_window):
     if mode == "delay":
         X_delay, words_delay, ch_delay, sig_delay = load_task(
-            DELAY_root, sub, cond, stat_type, sig_window=sig_window, data_window=data_window
+            DELAY_root, sub, cond_delay, stat_type, sig_window=sig_window, data_window=data_window
         )
-        sig_chans, word_arr = sig_delay, words_delay
-        ch_names = ch_delay
+
+        sig_chans = sig_delay
+        word_arr = words_delay
+
+        if USE_SIG_CHANS_ONLY:
+            X_delay = X_delay[:, sig_chans, :]
+            ch_names = ch_delay[sig_chans]
+            print(f"  Keeping {np.sum(sig_chans)}/{len(sig_chans)} significant channels")
+        else:
+            ch_names = ch_delay
+            print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
+
         X = X_delay.copy()
+
     elif mode == "nodelay":
         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-            NODELAY_root, sub, cond, stat_type, sig_window=sig_window, data_window=data_window
+            NODELAY_root, sub, cond_nodelay, stat_type, sig_window=sig_window, data_window=data_window
         )
-        sig_chans, word_arr = sig_nodelay, words_nodelay
-        ch_names = ch_nodelay
+
+        sig_chans = sig_nodelay
+        word_arr = words_nodelay
+
+        if USE_SIG_CHANS_ONLY:
+            X_nodelay = X_nodelay[:, sig_chans, :]
+            ch_names = ch_nodelay[sig_chans]
+            print(f"  Keeping {np.sum(sig_chans)}/{len(sig_chans)} significant channels")
+        else:
+            ch_names = ch_nodelay
+            print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
+
         X = X_nodelay.copy()
-    elif mode == 'both':
+
+    elif mode == "both":
         X_delay, words_delay, ch_delay, sig_delay = load_task(
-            DELAY_root, sub, cond, stat_type, sig_window=sig_window, data_window=data_window
+            DELAY_root, sub, cond_delay, stat_type, sig_window=sig_window, data_window=data_window
         )
+
         X_nodelay, words_nodelay, ch_nodelay, sig_nodelay = load_task(
-            NODELAY_root, sub, cond, stat_type, sig_window=sig_window, data_window=data_window
+            NODELAY_root, sub, cond_nodelay, stat_type, sig_window=sig_window, data_window=data_window
         )
+
         X_delay, X_nodelay, ch_names, sig_delay, sig_nodelay = align_channels(
             X_delay, ch_delay, X_nodelay, ch_nodelay, sig_delay, sig_nodelay
         )
+
         sig_chans = sig_delay | sig_nodelay
+        n_sig = np.sum(sig_chans)
+
+        if USE_SIG_CHANS_ONLY:
+            X_delay = X_delay[:, sig_chans, :]
+            X_nodelay = X_nodelay[:, sig_chans, :]
+            ch_names = ch_names[sig_chans]
+            print(f"  Keeping {n_sig}/{len(sig_chans)} significant channels")
+        else:
+            print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
+
         X = np.concatenate([X_delay, X_nodelay], axis=0)
         word_arr = np.concatenate([words_delay, words_nodelay])
 
-    if USE_SIG_CHANS_ONLY:
-        X = X[:, sig_chans, :]
-        ch_names = ch_names[sig_chans]
-        print(f"  Keeping {np.sum(sig_chans)}/{len(sig_chans)} significant channels")
-    else:
-        print("  Keeping all aligned channels (USE_SIG_CHANS_ONLY=False)")
-
     in_vocab = np.array([w in model for w in word_arr])
+
     if not in_vocab.all():
         print(f"  Dropping {np.sum(~in_vocab)} words not in embedding vocab")
+
     X = X[in_vocab]
     word_arr = word_arr[in_vocab]
+
     y = np.stack([model[w] for w in word_arr])
 
     print(f"  X: {X.shape}, y: {y.shape}")
+
     return X, y, word_arr, ch_names, sig_chans
 
 
@@ -273,9 +313,15 @@ save_dir = os.path.join(SAVE_ROOT, f"sub-{sub}", "learning_curve")
 os.makedirs(save_dir, exist_ok=True)
 
 X, y, word_arr, ch_names, sig_chans = load_data(
-    MODE, sub, COND, STAT_TYPE, model, SIG_WINDOW, DATA_WINDOW
+    MODE,
+    sub,
+    COND_DELAY,
+    COND_NODELAY,
+    STAT_TYPE,
+    model,
+    SIG_WINDOW,
+    DATA_WINDOW
 )
-
 X, keep_channels = drop_bad_channels(X, BAD_CHAN_THRESH)
 X, keep_trials = drop_bad_trials(X, BAD_TRIAL_THRESH)
 y = y[keep_trials]
@@ -345,13 +391,11 @@ train_sizes = sorted(set(
     if MIN_TRAIN_SIZE <= n <= n_pool
 ))
 print(f"  Training sizes to test: {train_sizes}")
-
 rows = []
 master_rng = np.random.default_rng(RANDOM_STATE)
 
 for n_train in train_sizes:
     for rep in range(N_REPEATS):
-        # Derive a reproducible-but-distinct RNG per (n_train, rep)
         rep_seed = master_rng.integers(0, 2**32 - 1)
         rng = np.random.default_rng(rep_seed)
 
@@ -424,73 +468,72 @@ for n_train in train_sizes:
 
         rows.append(row)
 
-    print(f"  n_train={n_train}: done {N_REPEATS} repeats")
-
+    # print(f"  repeat={rep + 1}/{N_REPEATS}: done")
 results_df = pd.DataFrame(rows)
 results_df.to_csv(os.path.join(save_dir, "learning_curve_results.csv"), index=False)
 
-# ──────────────────────────────────────────────────────────────────────────────
-# 3. Summarize + plot
-# ──────────────────────────────────────────────────────────────────────────────
-agg = {
-    "top1": ["mean", "std", "count"], "top5": ["mean", "std"], "mean_corr": ["mean", "std"],
-    "top1_global": ["mean", "std"], "top5_global": ["mean", "std"], "mean_corr_global": ["mean", "std"],
-}
-if DO_SHUFFLE:
-    agg["shuff_top1"] = ["mean", "std"]
-    agg["shuff_top5"] = ["mean", "std"]
-    agg["shuff_top1_global"] = ["mean", "std"]
-    agg["shuff_top5_global"] = ["mean", "std"]
+# # ──────────────────────────────────────────────────────────────────────────────
+# # 3. Summarize + plot
+# # ──────────────────────────────────────────────────────────────────────────────
+# agg = {
+#     "top1": ["mean", "std", "count"], "top5": ["mean", "std"], "mean_corr": ["mean", "std"],
+#     "top1_global": ["mean", "std"], "top5_global": ["mean", "std"], "mean_corr_global": ["mean", "std"],
+# }
+# if DO_SHUFFLE:
+#     agg["shuff_top1"] = ["mean", "std"]
+#     agg["shuff_top5"] = ["mean", "std"]
+#     agg["shuff_top1_global"] = ["mean", "std"]
+#     agg["shuff_top5_global"] = ["mean", "std"]
 
-summary = results_df.groupby("n_train").agg(agg)
-summary.columns = ["_".join(c) for c in summary.columns]
-summary["top1_sem"] = summary["top1_std"] / np.sqrt(summary["top1_count"])
-summary["top1_global_sem"] = summary["top1_global_std"] / np.sqrt(summary["top1_count"])
-summary = summary.reset_index()
-summary.to_csv(os.path.join(save_dir, "learning_curve_summary.csv"), index=False)
+# summary = results_df.groupby("n_train").agg(agg)
+# summary.columns = ["_".join(c) for c in summary.columns]
+# summary["top1_sem"] = summary["top1_std"] / np.sqrt(summary["top1_count"])
+# summary["top1_global_sem"] = summary["top1_global_std"] / np.sqrt(summary["top1_count"])
+# summary = summary.reset_index()
+# summary.to_csv(os.path.join(save_dir, "learning_curve_summary.csv"), index=False)
 
-try:
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+# try:
+#     import matplotlib
+#     matplotlib.use("Agg")
+#     import matplotlib.pyplot as plt
 
-    def make_plot(suffix, chance1, chance5, n_cand, title_suffix, out_name):
-        fig, ax = plt.subplots(figsize=(7, 5))
-        ax.plot(summary["n_train"], summary[f"top1_{suffix}mean"], "-o", color="C0", label="Top-1 accuracy")
-        ax.fill_between(
-            summary["n_train"],
-            summary[f"top1_{suffix}mean"] - summary[f"top1_{suffix}std"],
-            summary[f"top1_{suffix}mean"] + summary[f"top1_{suffix}std"],
-            alpha=0.2, color="C0",
-        )
-        ax.plot(summary["n_train"], summary[f"top5_{suffix}mean"], "-o", color="C1", label="Top-5 accuracy")
-        ax.fill_between(
-            summary["n_train"],
-            summary[f"top5_{suffix}mean"] - summary[f"top5_{suffix}std"],
-            summary[f"top5_{suffix}mean"] + summary[f"top5_{suffix}std"],
-            alpha=0.2, color="C1",
-        )
-        ax.axhline(chance1, color="C0", linestyle="--", linewidth=1, label="Chance top-1")
-        ax.axhline(chance5, color="C1", linestyle="--", linewidth=1, label="Chance top-5")
-        ax.set_xlabel("Number of training trials")
-        ax.set_ylabel("Accuracy")
-        ax.set_title(f"sub-{sub}: encoding-model identification vs. training-set size\n"
-                    f"({title_suffix}, {n_cand} candidates, {N_REPEATS} repeats/point)")
-        ax.legend(loc="lower right", fontsize=8)
-        fig.tight_layout()
-        fig.savefig(os.path.join(save_dir, out_name), dpi=150)
-        plt.close(fig)
-        print(f"  Saved plot to {os.path.join(save_dir, out_name)}")
+#     def make_plot(suffix, chance1, chance5, n_cand, title_suffix, out_name):
+#         fig, ax = plt.subplots(figsize=(7, 5))
+#         ax.plot(summary["n_train"], summary[f"top1_{suffix}mean"], "-o", color="C0", label="Top-1 accuracy")
+#         ax.fill_between(
+#             summary["n_train"],
+#             summary[f"top1_{suffix}mean"] - summary[f"top1_{suffix}std"],
+#             summary[f"top1_{suffix}mean"] + summary[f"top1_{suffix}std"],
+#             alpha=0.2, color="C0",
+#         )
+#         ax.plot(summary["n_train"], summary[f"top5_{suffix}mean"], "-o", color="C1", label="Top-5 accuracy")
+#         ax.fill_between(
+#             summary["n_train"],
+#             summary[f"top5_{suffix}mean"] - summary[f"top5_{suffix}std"],
+#             summary[f"top5_{suffix}mean"] + summary[f"top5_{suffix}std"],
+#             alpha=0.2, color="C1",
+#         )
+#         ax.axhline(chance1, color="C0", linestyle="--", linewidth=1, label="Chance top-1")
+#         ax.axhline(chance5, color="C1", linestyle="--", linewidth=1, label="Chance top-5")
+#         ax.set_xlabel("Number of training trials")
+#         ax.set_ylabel("Accuracy")
+#         ax.set_title(f"sub-{sub}: encoding-model identification vs. training-set size\n"
+#                     f"({title_suffix}, {n_cand} candidates, {N_REPEATS} repeats/point)")
+#         ax.legend(loc="lower right", fontsize=8)
+#         fig.tight_layout()
+#         fig.savefig(os.path.join(save_dir, out_name), dpi=150)
+#         plt.close(fig)
+#         print(f"  Saved plot to {os.path.join(save_dir, out_name)}")
 
-    # make_plot("", chance_top1, chance_top5, n_candidates, "local/test-set candidates", "learning_curve.png")
-    # make_plot("_global", chance_top1_global, chance_top5_global, n_global_candidates,
-    #         "global/whole-subject candidates", "learning_curve_global.png")
+#     # make_plot("", chance_top1, chance_top5, n_candidates, "local/test-set candidates", "learning_curve.png")
+#     # make_plot("_global", chance_top1_global, chance_top5_global, n_global_candidates,
+#     #         "global/whole-subject candidates", "learning_curve_global.png")
 
-    make_plot("", chance_top1, chance_top5, n_candidates, "local/test-set candidates", "learning_curve.png")
-    make_plot("global_", chance_top1_global, chance_top5_global, n_global_candidates,
-               "global/whole-subject candidates", "learning_curve_global.png")
-except ImportError:
-    print("  matplotlib not available; skipped plotting (CSV results still saved).")
+#     make_plot("", chance_top1, chance_top5, n_candidates, "local/test-set candidates", "learning_curve.png")
+#     make_plot("global_", chance_top1_global, chance_top5_global, n_global_candidates,
+#                "global/whole-subject candidates", "learning_curve_global.png")
+# except ImportError:
+#     print("  matplotlib not available; skipped plotting (CSV results still saved).")
 
-print(f"\nDone. Results saved to {save_dir}")
-print(summary)
+# print(f"\nDone. Results saved to {save_dir}")
+# print(summary)

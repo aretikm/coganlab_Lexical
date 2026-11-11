@@ -92,11 +92,11 @@ NODELAY_root = os.path.join(LAB_root, "BIDS-1.0_LexicalDecRepNoDelay")
 COND_DELAY = "repeat_resp"
 COND_NODELAY = "repeat_resp"
 STAT_TYPE = "zscore"
-SIG_WINDOW = (-1, 0)  # seconds; a channel is "significant" if flagged anywhere in this window
-DATA_WINDOW = (-1, 0) # seconds; crop X to this window (independent of sig_window)
+SIG_WINDOW = (-0.5, 0.5)  # seconds; a channel is "significant" if flagged anywhere in this window
+DATA_WINDOW = (-0.5, 0.5) # seconds; crop X to this window (independent of sig_window)
 USE_SIG_CHANS_ONLY = True
 USE_SCORER = 'cosine'  # 'cosine' or 'r2'
-MODE = 'delay'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
+MODE = 'both'  # 'delay', 'nodelay', or 'both' (concatenate Delay + NoDelay)
 # PCA_EMBED_DIM = 50  # int for fixed n_components, or float in (0,1) for variance-explained
 
 if MODE == 'both':
@@ -109,7 +109,7 @@ elif MODE == 'nodelay':
 if COND_DELAY == 'stimon' and COND_NODELAY == 'stimon':
     version += '_allstimon'
 if 'resp' in COND_DELAY or 'resp' in COND_NODELAY:
-    version += '_prod_pre'
+    version += '_prod'
 else:
     version += f"_delay-{COND_DELAY}_nodelay-{COND_NODELAY}"
 
@@ -310,7 +310,7 @@ elif MODE == 'nodelay':
     all_subs = get_subs(NODELAY_root)
 print(f"Found {len(all_subs)} subjects: {all_subs}\n")
 
-# all_subs = ['D0071']
+all_subs = ['D0092']
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Per-subject loop
